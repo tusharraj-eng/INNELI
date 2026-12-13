@@ -122,3 +122,47 @@ fn test_unix_lf_line_tracking() {
     assert_eq!(name_token.span.line, 2);
     assert_eq!(name_token.span.column, 5);
 }
+
+#[test]
+fn test_character_literal() {
+    let source = "'A'";
+
+    let (tokens, errors) = Lexer::new(source).tokenize();
+
+    assert!(errors.is_empty());
+    assert_eq!(tokens[0].kind, TokenKind::Character);
+    assert_eq!(tokens[0].lexeme, "'A'");
+}
+
+#[test]
+fn test_escaped_character() {
+    let source = r"'\n'";
+
+    let (tokens, errors) = Lexer::new(source).tokenize();
+
+    assert!(errors.is_empty());
+    assert_eq!(tokens[0].kind, TokenKind::Character);
+}
+
+#[test]
+fn test_unicode_character() {
+    let source = "'é'";
+
+    let (tokens, errors) = Lexer::new(source).tokenize();
+
+    assert!(errors.is_empty());
+    assert_eq!(tokens[0].kind, TokenKind::Character);
+}
+
+#[test]
+fn test_invalid_multi_character_literal() {
+    let source = "'AB'";
+
+    let (_tokens, errors) = Lexer::new(source).tokenize();
+
+    assert_eq!(errors.len(), 1);
+    assert_eq!(
+        errors[0].message,
+        "Character literal must contain exactly one character"
+    );
+}

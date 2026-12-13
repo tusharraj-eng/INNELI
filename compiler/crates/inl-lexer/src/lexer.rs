@@ -64,6 +64,10 @@ impl<'a> Lexer<'a> {
                 self.scan_string();
             }
 
+            '\'' => {
+                self.scan_character();
+            }
+
             '0'..='9' => {
                 self.scan_number();
             }
@@ -350,6 +354,82 @@ impl<'a> Lexer<'a> {
                 message: "Unterminated string literal".to_string(),
                 span: self.current_span(start, line, column),
             });
+        }
+    }
+
+    fn scan_character(&mut self) {
+        let start = self.cursor;
+        let line = self.line;
+        let column = self.column;
+
+        self.advance();
+
+        let mut character_count = 0;
+        let mut terminated = false;
+        let mut valid = true;
+
+        while let Some(ch) = self.peek() {
+            if ch == '\'' {
+                self.advance();
+                terminated = true;
+                break;
+            }
+
+            if ch == '\n' || ch == '\r' {
+                break;
+            }
+
+            if ch == '\\' {
+                self.advance();
+
+                match self.peek() {
+                    Some('n' | 't' | 'r' | '\\' | '\'' | '0') => {
+                        self.advance();
+                        character_count += 1;
+                    }
+                    Some(_) => {
+                        let error_start = self.cursor;
+                        let error_line = self.line;
+                        let error_column = self.column;
+
+                        self.advance();
+
+                        self.errors.push(LexError {
+                            message: "Invalid character escape sequence".to_string(),
+                            span: self.current_span(error_start, error_line, error_column),
+                        });
+
+                        character_count += 1;
+                        valid = false;
+                    }
+                    None => break,
+                }
+            } else {
+                self.advance();
+                character_count += 1;
+            }
+        }
+
+        if !terminated {
+            self.errors.push(LexError {
+                message: "Unterminated character literal".to_string(),
+                span: self.current_span(start, line, column),
+            });
+
+            return;
+        }
+
+        if character_count != 1 {
+            self.errors.push(LexError {
+                message: "Character literal must contain exactly one character".to_string(),
+                span: self.current_span(start, line, column),
+            });
+
+            return;
+        }
+
+        if valid {
+            self.emit(TokenKind::Character, start, line, column);
         }
     }
 

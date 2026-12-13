@@ -23,6 +23,7 @@ pub enum TokenKind {
     Integer,
     Float,
     String,
+    Character,
 
     // Keywords
     Let,
