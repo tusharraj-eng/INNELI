@@ -297,3 +297,66 @@ fn test_range_after_integer() {
     assert_eq!(tokens[1].kind, TokenKind::Range);
     assert_eq!(tokens[2].kind, TokenKind::Integer);
 }
+
+#[test]
+fn test_invalid_hexadecimal_character() {
+    let source = "0xG";
+
+    let (tokens, errors) = Lexer::new(source).tokenize();
+
+    assert_eq!(errors.len(), 1);
+    assert_eq!(tokens[0].kind, TokenKind::Integer);
+    assert_eq!(tokens[0].lexeme, "0xG");
+}
+
+#[test]
+fn test_invalid_octal_digit() {
+    let source = "0o89";
+
+    let (tokens, errors) = Lexer::new(source).tokenize();
+
+    assert_eq!(errors.len(), 1);
+    assert_eq!(tokens[0].kind, TokenKind::Integer);
+    assert_eq!(tokens[0].lexeme, "0o89");
+}
+
+#[test]
+fn test_invalid_binary_digit_separators() {
+    let source = "0b1__0";
+
+    let (tokens, errors) = Lexer::new(source).tokenize();
+
+    assert_eq!(errors.len(), 1);
+    assert_eq!(tokens[0].kind, TokenKind::Integer);
+    assert_eq!(tokens[0].lexeme, "0b1__0");
+}
+
+#[test]
+fn test_float_followed_by_range_operator() {
+    let source = "1.2..3";
+
+    let (tokens, errors) = Lexer::new(source).tokenize();
+
+    assert!(errors.is_empty());
+
+    assert_eq!(tokens[0].kind, TokenKind::Float);
+    assert_eq!(tokens[0].lexeme, "1.2");
+
+    assert_eq!(tokens[1].kind, TokenKind::Range);
+    assert_eq!(tokens[1].lexeme, "..");
+
+    assert_eq!(tokens[2].kind, TokenKind::Integer);
+    assert_eq!(tokens[2].lexeme, "3");
+}
+
+#[test]
+fn test_valid_float_with_digit_separators() {
+    let source = "1_2.3_4e5_6";
+
+    let (tokens, errors) = Lexer::new(source).tokenize();
+
+    assert!(errors.is_empty());
+
+    assert_eq!(tokens[0].kind, TokenKind::Float);
+    assert_eq!(tokens[0].lexeme, "1_2.3_4e5_6");
+}
