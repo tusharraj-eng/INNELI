@@ -1,0 +1,510 @@
+use crate::token::{LexError, Span, Token, TokenKind};
+
+pub struct Lexer<'a> {
+    source: &'a str,
+    cursor: usize,
+
+    line: usize,
+    column: usize,
+
+    tokens: Vec<Token>,
+    errors: Vec<LexError>,
+}
+
+impl<'a> Lexer<'a> {
+    pub fn new(source: &'a str) -> Self {
+        Self {
+            source,
+            cursor: 0,
+
+            line: 1,
+            column: 1,
+
+            tokens: Vec::new(),
+            errors: Vec::new(),
+        }
+    }
+
+    pub fn tokenize(mut self) -> (Vec<Token>, Vec<LexError>) {
+        while !self.is_at_end() {
+            self.scan_token();
+        }
+
+        let span = self.current_span(self.cursor, self.line, self.column);
+
+        self.tokens
+            .push(Token::new(TokenKind::Eof, String::new(), span));
+
+        (self.tokens, self.errors)
+    }
+
+    fn scan_token(&mut self) {
+        let Some(ch) = self.peek() else {
+            return;
+        };
+
+        match ch {
+            ' ' | '\t' => {
+                self.advance();
+            }
+
+            '\n' | '\r' => {
+                self.scan_newline();
+            }
+
+            '/' if self.peek_next() == Some('/') => {
+                self.scan_line_comment();
+            }
+
+            '/' if self.peek_next() == Some('*') => {
+                self.scan_block_comment();
+            }
+
+            '"' => {
+                self.scan_string();
+            }
+
+            '0'..='9' => {
+                self.scan_number();
+            }
+
+            'a'..='z' | 'A'..='Z' | '_' => {
+                self.scan_identifier();
+            }
+
+            '+' => self.scan_operator(TokenKind::Plus, Some(('=', TokenKind::PlusEqual))),
+
+            '-' => self.scan_operator(TokenKind::Minus, Some(('=', TokenKind::MinusEqual))),
+
+            '*' => self.scan_operator(TokenKind::Star, Some(('=', TokenKind::StarEqual))),
+
+            '%' => self.scan_operator(TokenKind::Percent, Some(('=', TokenKind::PercentEqual))),
+
+            '/' => self.scan_operator(TokenKind::Slash, Some(('=', TokenKind::SlashEqual))),
+
+            '=' => {
+                self.scan_multi_operator(
+                    TokenKind::Equal,
+                    [
+                        (Some('='), TokenKind::EqualEqual),
+                        (Some('>'), TokenKind::FatArrow),
+                    ],
+                );
+            }
+
+            '!' => self.scan_operator(TokenKind::Bang, Some(('=', TokenKind::BangEqual))),
+
+            '<' => {
+                self.scan_multi_operator(
+                    TokenKind::Less,
+                    [
+                        (Some('='), TokenKind::LessEqual),
+                        (Some('<'), TokenKind::ShiftLeft),
+                    ],
+                );
+            }
+
+            '>' => {
+                self.scan_multi_operator(
+                    TokenKind::Greater,
+                    [
+                        (Some('='), TokenKind::GreaterEqual),
+                        (Some('>'), TokenKind::ShiftRight),
+                    ],
+                );
+            }
+
+            '.' => {
+                let start = self.cursor;
+                let line = self.line;
+                let column = self.column;
+
+                self.advance();
+
+                let kind = if self.match_char('.') {
+                    if self.match_char('=') {
+                        TokenKind::RangeInclusive
+                    } else {
+                        TokenKind::Range
+                    }
+                } else {
+                    TokenKind::Dot
+                };
+
+                self.emit(kind, start, line, column);
+            }
+
+            '&' => self.single(TokenKind::Ampersand),
+            '|' => self.single(TokenKind::Pipe),
+            '^' => self.single(TokenKind::Caret),
+            '~' => self.single(TokenKind::Tilde),
+            '?' => self.single(TokenKind::Question),
+
+            '(' => self.single(TokenKind::LeftParen),
+            ')' => self.single(TokenKind::RightParen),
+
+            '{' => self.single(TokenKind::LeftBrace),
+            '}' => self.single(TokenKind::RightBrace),
+
+            '[' => self.single(TokenKind::LeftBracket),
+            ']' => self.single(TokenKind::RightBracket),
+
+            ',' => self.single(TokenKind::Comma),
+            ':' => self.single(TokenKind::Colon),
+            ';' => self.single(TokenKind::Semicolon),
+
+            _ => {
+                let start = self.cursor;
+                let line = self.line;
+                let column = self.column;
+
+                self.advance();
+
+                let span = self.current_span(start, line, column);
+
+                self.errors.push(LexError {
+                    message: format!("Unexpected character '{}'", ch),
+                    span,
+                });
+            }
+        }
+    }
+
+    fn scan_identifier(&mut self) {
+        let start = self.cursor;
+        let line = self.line;
+        let column = self.column;
+
+        while matches!(self.peek(), Some('a'..='z' | 'A'..='Z' | '0'..='9' | '_')) {
+            self.advance();
+        }
+
+        let text = &self.source[start..self.cursor];
+
+        let kind = match text {
+            "let" => TokenKind::Let,
+            "mut" => TokenKind::Mut,
+            "const" => TokenKind::Const,
+            "func" => TokenKind::Func,
+            "return" => TokenKind::Return,
+
+            "if" => TokenKind::If,
+            "else" => TokenKind::Else,
+            "for" => TokenKind::For,
+            "while" => TokenKind::While,
+            "break" => TokenKind::Break,
+            "continue" => TokenKind::Continue,
+            "match" => TokenKind::Match,
+            "in" => TokenKind::In,
+
+            "struct" => TokenKind::Struct,
+            "class" => TokenKind::Class,
+            "interface" => TokenKind::Interface,
+            "enum" => TokenKind::Enum,
+
+            "import" => TokenKind::Import,
+            "export" => TokenKind::Export,
+            "as" => TokenKind::As,
+
+            "try" => TokenKind::Try,
+            "catch" => TokenKind::Catch,
+            "finally" => TokenKind::Finally,
+            "throw" => TokenKind::Throw,
+
+            "and" => TokenKind::And,
+            "or" => TokenKind::Or,
+            "not" => TokenKind::Not,
+
+            "async" => TokenKind::Async,
+            "await" => TokenKind::Await,
+
+            "pub" => TokenKind::Pub,
+            "private" => TokenKind::Private,
+
+            "true" => TokenKind::True,
+            "false" => TokenKind::False,
+            "null" => TokenKind::Null,
+
+            "self" => TokenKind::SelfValue,
+            "super" => TokenKind::Super,
+
+            "extends" => TokenKind::Extends,
+            "implements" => TokenKind::Implements,
+            "override" => TokenKind::Override,
+            "abstract" => TokenKind::Abstract,
+            "static" => TokenKind::Static,
+            "final" => TokenKind::Final,
+
+            _ => TokenKind::Identifier,
+        };
+
+        self.emit(kind, start, line, column);
+    }
+
+    fn scan_number(&mut self) {
+        let start = self.cursor;
+        let line = self.line;
+        let column = self.column;
+
+        while matches!(self.peek(), Some('0'..='9' | '_')) {
+            self.advance();
+        }
+
+        let mut kind = TokenKind::Integer;
+
+        if self.peek() == Some('.')
+            && self.peek_next() != Some('.')
+            && matches!(self.peek_next(), Some('0'..='9'))
+        {
+            kind = TokenKind::Float;
+
+            self.advance();
+
+            while matches!(self.peek(), Some('0'..='9' | '_')) {
+                self.advance();
+            }
+        }
+
+        if matches!(self.peek(), Some('e' | 'E')) {
+            kind = TokenKind::Float;
+
+            self.advance();
+
+            if matches!(self.peek(), Some('+' | '-')) {
+                self.advance();
+            }
+
+            if !matches!(self.peek(), Some('0'..='9')) {
+                self.errors.push(LexError {
+                    message: "Invalid floating-point exponent".to_string(),
+                    span: self.current_span(start, line, column),
+                });
+            } else {
+                while matches!(self.peek(), Some('0'..='9' | '_')) {
+                    self.advance();
+                }
+            }
+        }
+
+        self.emit(kind, start, line, column);
+    }
+
+    fn scan_string(&mut self) {
+        let start = self.cursor;
+        let line = self.line;
+        let column = self.column;
+
+        self.advance();
+
+        let mut terminated = false;
+
+        while let Some(ch) = self.peek() {
+            if ch == '"' {
+                self.advance();
+                terminated = true;
+                break;
+            }
+
+            if ch == '\n' || ch == '\r' {
+                break;
+            }
+
+            if ch == '\\' {
+                self.advance();
+
+                match self.peek() {
+                    Some('n' | 't' | 'r' | '\\' | '"' | '0') => {
+                        self.advance();
+                    }
+
+                    Some(_) => {
+                        let error_start = self.cursor;
+                        let error_line = self.line;
+                        let error_column = self.column;
+
+                        self.advance();
+
+                        self.errors.push(LexError {
+                            message: "Invalid string escape sequence".to_string(),
+                            span: self.current_span(error_start, error_line, error_column),
+                        });
+                    }
+
+                    None => break,
+                }
+            } else {
+                self.advance();
+            }
+        }
+
+        if terminated {
+            self.emit(TokenKind::String, start, line, column);
+        } else {
+            self.errors.push(LexError {
+                message: "Unterminated string literal".to_string(),
+                span: self.current_span(start, line, column),
+            });
+        }
+    }
+
+    fn scan_newline(&mut self) {
+        let start = self.cursor;
+        let line = self.line;
+        let column = self.column;
+
+        let ch = self.advance();
+
+        if ch == Some('\r') && self.peek() == Some('\n') {
+            self.advance();
+        }
+
+        self.tokens.push(Token::new(
+            TokenKind::Newline,
+            self.source[start..self.cursor].to_string(),
+            self.current_span(start, line, column),
+        ));
+    }
+
+    fn scan_line_comment(&mut self) {
+        while !matches!(self.peek(), None | Some('\n' | '\r')) {
+            self.advance();
+        }
+    }
+
+    fn scan_block_comment(&mut self) {
+        let start = self.cursor;
+        let line = self.line;
+        let column = self.column;
+
+        self.advance();
+        self.advance();
+
+        while !self.is_at_end() {
+            if self.peek() == Some('*') && self.peek_next() == Some('/') {
+                self.advance();
+                self.advance();
+                return;
+            }
+
+            if matches!(self.peek(), Some('\n' | '\r')) {
+                self.scan_newline();
+            } else {
+                self.advance();
+            }
+        }
+
+        self.errors.push(LexError {
+            message: "Unterminated block comment".to_string(),
+            span: self.current_span(start, line, column),
+        });
+    }
+
+    fn scan_operator(&mut self, normal: TokenKind, alternative: Option<(char, TokenKind)>) {
+        let start = self.cursor;
+        let line = self.line;
+        let column = self.column;
+
+        self.advance();
+
+        let kind = match alternative {
+            Some((ch, token)) if self.match_char(ch) => token,
+            _ => normal,
+        };
+
+        self.emit(kind, start, line, column);
+    }
+
+    fn scan_multi_operator(
+        &mut self,
+        normal: TokenKind,
+        alternatives: [(Option<char>, TokenKind); 2],
+    ) {
+        let start = self.cursor;
+        let line = self.line;
+        let column = self.column;
+
+        self.advance();
+
+        let mut kind = normal;
+
+        for (character, token) in alternatives {
+            if let Some(ch) = character {
+                if self.peek() == Some(ch) {
+                    self.advance();
+                    kind = token;
+                    break;
+                }
+            }
+        }
+
+        self.emit(kind, start, line, column);
+    }
+
+    fn single(&mut self, kind: TokenKind) {
+        let start = self.cursor;
+        let line = self.line;
+        let column = self.column;
+
+        self.advance();
+
+        self.emit(kind, start, line, column);
+    }
+
+    fn emit(&mut self, kind: TokenKind, start: usize, line: usize, column: usize) {
+        let lexeme = self.source[start..self.cursor].to_string();
+
+        let span = self.current_span(start, line, column);
+
+        self.tokens.push(Token::new(kind, lexeme, span));
+    }
+
+    fn current_span(&self, start: usize, line: usize, column: usize) -> Span {
+        Span {
+            start,
+            end: self.cursor,
+            line,
+            column,
+            end_line: self.line,
+            end_column: self.column,
+        }
+    }
+
+    fn advance(&mut self) -> Option<char> {
+        let ch = self.peek()?;
+
+        self.cursor += ch.len_utf8();
+
+        if ch == '\n' || ch == '\r' {
+            self.line += 1;
+            self.column = 1;
+        } else {
+            self.column += 1;
+        }
+
+        Some(ch)
+    }
+
+    fn match_char(&mut self, expected: char) -> bool {
+        if self.peek() == Some(expected) {
+            self.advance();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn peek(&self) -> Option<char> {
+        self.source.get(self.cursor..)?.chars().next()
+    }
+
+    fn peek_next(&self) -> Option<char> {
+        let mut chars = self.source.get(self.cursor..)?.chars();
+
+        chars.next()?;
+        chars.next()
+    }
+
+    fn is_at_end(&self) -> bool {
+        self.cursor >= self.source.len()
+    }
+}

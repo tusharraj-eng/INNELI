@@ -1,10 +1,11 @@
 # INNELI Language Specification
 ## 004 — Data Types and Type System
 
-**Specification ID:** INL-SPEC-004  
-**Version:** 0.1.0  
-**Status:** Draft  
-**Category:** Language Design
+**Specification ID:** INL-SPEC-004
+- **Version:** 0.2.0
+- **Status:** Draft — Architecture Audit Revision
+- **Category:** Language Design
+**Target Language Version:** INNELI 0.1.0
 
 ---
 
@@ -27,7 +28,7 @@ The primary objectives are:
 - Efficient execution.
 - Developer productivity.
 
-# 2. Type System Philosophy
+# 2. Type System Principles
 
 INNELI follows these principles:
 
@@ -39,15 +40,15 @@ INNELI follows these principles:
 6. Null safety.
 7. Predictable numeric behavior.
 8. Clear compiler diagnostics.
+9. Consistent type compatibility rules.
+10. No implicit unsafe conversions.
 
 # 3. Primitive Types
-
-INNELI provides the following primitive types.
 
 ## 3.1 Integer Types
 
 | Type | Width | Description |
-|---|---|---|
+|---|---:|---|
 | Int8 | 8-bit | Signed integer |
 | Int16 | 16-bit | Signed integer |
 | Int32 | 32-bit | Signed integer |
@@ -59,81 +60,83 @@ INNELI provides the following primitive types.
 | Int | 64-bit | Default signed integer |
 | UInt | 64-bit | Default unsigned integer |
 
-Integer values use fixed-width representations.
+Integer types use fixed-width representations.
 
-Integer overflow behavior must be explicitly defined for each arithmetic operation and compilation mode.
+Signed integers use two's complement representation.
+
+Unsigned integers represent non-negative values.
+
+The compiler must validate that integer literals fit within their selected types.
 
 ## 3.2 Floating-Point Types
 
 | Type | Width | Description |
-|---|---|---|
+|---|---:|---|
 | Float32 | 32-bit | Single precision |
 | Float64 | 64-bit | Double precision |
 
 Examples:
 
-```inneli
+```inl
 let price: Float32 = 99.99
-
 let pi: Float64 = 3.141592653589793
 ```
 
-Floating-point operations follow IEEE 754 semantics, subject to documented runtime and compiler behavior.
+Floating-point operations follow IEEE 754 semantics.
 
 ## 3.3 Boolean Type
 
 The Bool type represents logical values.
 
-Possible values:
+Supported values:
 
 - true
 - false
 
 Example:
 
-```inneli
+```inl
 let isActive: Bool = true
 let isComplete: Bool = false
 ```
 
-Boolean values are used in conditional expressions and logical operations.
+Logical operations require Bool operands.
 
 ## 3.4 Character Type
 
-The Char type represents one Unicode scalar value.
+The Char type represents exactly one Unicode scalar value.
 
 Example:
 
-```inneli
+```inl
 let grade: Char = 'A'
 let symbol: Char = '#'
 ```
 
-A Char must represent exactly one Unicode scalar value.
+A Char must contain exactly one Unicode scalar value.
 
 ## 3.5 String Type
 
-The String type represents UTF-8 encoded text.
+String represents UTF-8 encoded text.
 
 Example:
 
-```inneli
+```inl
 let name: String = "INNELI"
-
 let message: String = "Welcome to INNELI"
 ```
 
-Strings will support:
+String operations include:
 
 - Concatenation.
-- Comparison.
-- String interpolation.
-- Unicode handling.
+- Equality comparison.
+- Lexicographical comparison where defined.
+- Formatting.
+- Searching.
 - Substring operations.
-- String searching.
-- String formatting.
+- Unicode-aware iteration.
 
-String indexing and character iteration semantics will be specified separately.
+String indexing semantics must be explicitly documented by the standard library.
 
 # 4. Special Types
 
@@ -143,21 +146,27 @@ Void represents the absence of a meaningful return value.
 
 Example:
 
-```inneli
+```inl
 func greet() -> Void {
     show("Hello")
 }
 ```
 
-Functions without an explicit return type may default to Void when appropriate.
+A function without an explicit return type defaults to Void.
 
 ## 4.2 Null
 
-Null represents the absence of a value.
+Null represents the null literal.
 
-Null must not be assignable to arbitrary non-optional types.
+The `null` literal has the special Null type.
 
-Its usage will be restricted to compatible optional contexts.
+Null is not assignable to arbitrary types.
+
+It is not implicitly interchangeable with Option<T>.
+
+Optional values must use the Option<T> type and its constructors.
+
+The initial language version may restrict standalone Null values to contexts explicitly supported by the compiler.
 
 ## 4.3 Never
 
@@ -165,23 +174,23 @@ Never represents computations that do not return normally.
 
 Example:
 
-```inneli
+```inl
 func terminate() -> Never {
     panic("Program terminated")
 }
 ```
 
-The exact runtime behavior will be defined in the runtime specification.
+Never may be used as the return type of functions that always terminate execution or never return normally.
 
 # 5. Composite Types
 
 ## 5.1 Arrays
 
-Arrays represent ordered collections of elements of the same type.
+Arrays represent ordered collections of values of the same element type.
 
 Example:
 
-```inneli
+```inl
 let numbers: Array<Int> = [10, 20, 30]
 ```
 
@@ -189,21 +198,36 @@ Array characteristics:
 
 - Ordered elements.
 - Homogeneous element types.
-- Indexed access.
+- Zero-based indexing.
 - Generic element type.
 - Runtime bounds checking.
+
+An array literal must contain elements compatible with one inferred or explicitly declared element type.
 
 ## 5.2 Tuples
 
 Tuples represent fixed collections of values.
 
-Example:
+Canonical tuple type syntax:
 
-```inneli
-let user: Tuple<String, Int> = ("Tushar", 21)
+```inl
+(String, Int)
 ```
 
-Tuple elements may have different types.
+Example:
+
+```inl
+let user: (String, Int) = ("Tushar", 21)
+```
+
+Tuple characteristics:
+
+- Fixed number of elements.
+- Potentially different element types.
+- Positional element access.
+- Statically known element types.
+
+Tuple syntax must remain consistent between the grammar and type-system specifications.
 
 ## 5.3 Structures
 
@@ -211,21 +235,23 @@ Structures represent user-defined composite data types.
 
 Example:
 
-```inneli
+```inl
 struct Student {
     name: String
     age: Int
 }
 ```
 
-Structure initialization:
+Initialization:
 
-```inneli
+```inl
 let student = Student {
     name: "Tushar",
     age: 21
 }
 ```
+
+Structure fields have statically determined types.
 
 ## 5.4 Enumerations
 
@@ -233,7 +259,7 @@ Enumerations represent a fixed collection of named variants.
 
 Example:
 
-```inneli
+```inl
 enum Status {
     Pending,
     Active,
@@ -241,37 +267,46 @@ enum Status {
 }
 ```
 
-Future versions will support associated data and generic enumerations.
-
-## 5.5 Classes
-
-Classes support object-oriented programming.
+Associated data variants will be supported through the enum model.
 
 Example:
 
-```inneli
+```inl
+enum Response {
+    Success(Int),
+    Failure(String)
+}
+```
+
+## 5.5 Classes
+
+Classes represent object-oriented reference types.
+
+Example:
+
+```inl
 class User {
     pub name: String
     pub age: Int
 }
 ```
 
-Class reference semantics and inheritance rules will be defined separately.
+Class reference semantics, inheritance, and object lifecycle are defined in Specification 010.
 
 # 6. Type Inference
 
 INNELI supports compile-time type inference.
 
-Example:
+Examples:
 
-```inneli
+```inl
 let age = 21
 let name = "Tushar"
 let price = 99.99
 let active = true
 ```
 
-The compiler infers:
+Expected inferred types:
 
 | Expression | Inferred Type |
 |---|---|
@@ -280,25 +315,31 @@ The compiler infers:
 | 99.99 | Float64 |
 | true | Bool |
 
-The compiler must reject expressions whose types cannot be determined reliably.
+Numeric literals may receive a different type when an explicit compatible type annotation provides sufficient context.
 
-Type inference must not introduce unpredictable runtime behavior.
+The compiler must reject ambiguous or invalid type inference.
+
+Type inference must remain deterministic.
 
 # 7. Explicit Type Annotations
 
-Developers may specify types explicitly.
+Developers may explicitly declare types.
 
-Example:
+Examples:
 
-```inneli
+```inl
 let age: Int = 21
-
 let price: Float64 = 99.99
-
 let name: String = "Tushar"
 ```
 
-Explicit type annotations are especially useful for public APIs, function signatures, and complex expressions.
+Type annotations are particularly useful for:
+
+- Public APIs.
+- Function parameters.
+- Return types.
+- Complex expressions.
+- Generic declarations.
 
 # 8. Type Conversion
 
@@ -306,37 +347,203 @@ INNELI prefers explicit type conversions.
 
 Implicit conversions between unrelated types are prohibited.
 
-Example of invalid conversion:
+Invalid example:
 
-```inneli
+```inl
 let age: Int = 21
-
 let price: Float64 = age
 ```
 
 Explicit conversion:
 
-```inneli
+```inl
 let price: Float64 = age.to_float64()
 ```
 
-Conversion operations must define:
+Conversions must document:
 
-- Valid source types.
-- Valid destination types.
+- Source type.
+- Destination type.
 - Precision loss.
 - Overflow behavior.
-- Failure handling.
+- Failure behavior.
 
 Lossy conversions must be explicitly identifiable.
 
-# 9. Type Checking
+The compiler must not silently perform potentially lossy conversions.
+
+# 9. Type Compatibility
+
+Two types are compatible only when the language explicitly defines their compatibility.
+
+The compiler must validate:
+
+- Assignment compatibility.
+- Function argument compatibility.
+- Return type compatibility.
+- Operator operand compatibility.
+- Collection element compatibility.
+- Generic type compatibility.
+
+Structurally similar types must not automatically be considered identical unless a specific compatibility rule permits it.
+
+# 10. Mutability
+
+INNELI distinguishes immutable and mutable bindings.
+
+Immutable:
+
+```inl
+let age = 21
+```
+
+Mutable:
+
+```inl
+mut score = 90
+score = 95
+```
+
+Constant:
+
+```inl
+const PI: Float64 = 3.14159
+```
+
+Rules:
+
+- `let` creates an immutable binding.
+- `mut` creates a mutable binding.
+- `const` creates a compile-time constant where required by the language rules.
+- Reassignment to immutable bindings is prohibited.
+
+Binding immutability and object immutability are separate concepts.
+
+# 11. Optional Types
+
+Option<T> represents a value that may or may not exist.
+
+Conceptual definition:
+
+```inl
+enum Option<T> {
+    Some(T),
+    None
+}
+```
+
+Examples:
+
+```inl
+let username: Option<String> = Some("Tushar")
+
+let nickname: Option<String> = None
+```
+
+Rules:
+
+- Some(value) contains a valid value of type T.
+- None represents the absence of a value.
+- Optional values must be handled explicitly.
+- Unsafe implicit unwrapping is prohibited.
+- Accessing an absent value must not produce undefined behavior.
+
+The compiler must validate optional handling.
+
+# 12. Result Types
+
+Result<T, E> represents an operation that may succeed or fail.
+
+Conceptual definition:
+
+```inl
+enum Result<T, E> {
+    Ok(T),
+    Err(E)
+}
+```
+
+Examples:
+
+```inl
+let response: Result<Int, String> = Ok(200)
+
+let failure: Result<Int, String> = Err("Request failed")
+```
+
+Rules:
+
+- Ok(value) represents successful completion.
+- Err(error) represents failure.
+- Both variants must carry values of their declared types.
+- Result values must be handled according to the language's error-handling rules.
+
+# 13. Generic Types
+
+INNELI supports generic programming.
+
+Example:
+
+```inl
+struct Box<T> {
+    value: T
+}
+```
+
+Generic functions:
+
+```inl
+func identity<T>(value: T) -> T {
+    return value
+}
+```
+
+Generic parameters must be validated during semantic analysis.
+
+Generic constraints and advanced specialization are reserved for later implementation stages.
+
+# 14. Numeric Type Rules
+
+Numeric operations require compatible operand types.
+
+The initial rules are:
+
+1. Both operands must have compatible numeric types.
+2. Mixed signed and unsigned arithmetic requires explicit conversion.
+3. Mixed integer and floating-point arithmetic requires explicit conversion.
+4. Arithmetic result types must be deterministic.
+5. Integer overflow follows checked arithmetic rules.
+6. Floating-point operations follow IEEE 754 semantics.
+
+The result type of ordinary arithmetic between compatible operands is the corresponding operand type.
+
+# 15. Function Types
+
+Function types describe callable values.
+
+Example:
+
+```inl
+func calculate(a: Int, b: Int) -> Int {
+    return a + b
+}
+```
+
+Function type syntax:
+
+```inl
+func(Int, Int) -> Int
+```
+
+Function type compatibility requires compatible parameter and return types according to the language's function compatibility rules.
+
+# 16. Type Checking
 
 The compiler must perform static type checking.
 
 Example:
 
-```inneli
+```inl
 let age: Int = "Twenty"
 ```
 
@@ -354,135 +561,17 @@ declared as Int.
 
 The semantic analyzer must validate:
 
-- Variable assignments.
-- Function arguments.
+- Variable declarations.
+- Assignments.
+- Function calls.
 - Function return types.
 - Arithmetic operations.
 - Comparison operations.
 - Conditional expressions.
 - Collection element types.
-- Generic type constraints.
-
-# 10. Mutability
-
-INNELI distinguishes immutable and mutable bindings.
-
-Immutable:
-
-```inneli
-let age = 21
-```
-
-Mutable:
-
-```inneli
-mut score = 90
-
-score = 95
-```
-
-Constant:
-
-```inneli
-const PI: Float64 = 3.14159
-```
-
-The compiler must reject reassignment to immutable bindings.
-
-The exact distinction between immutable bindings and deeply immutable objects will be defined in the ownership specification.
-
-# 11. Optional Types
-
-Optional types represent values that may or may not exist.
-
-Example:
-
-```inneli
-let username: Option<String> = Some("Tushar")
-
-let nickname: Option<String> = None
-```
-
-Optional values must be explicitly handled before accessing their contained values.
-
-Unsafe implicit null dereferencing is prohibited.
-
-# 12. Result Types
-
-Result types represent successful or unsuccessful operations.
-
-Example:
-
-```inneli
-Result<Int, String>
-```
-
-Conceptual variants:
-
-- Ok(value)
-- Err(error)
-
-Result types will be used for recoverable errors and operations that may fail.
-
-# 13. Generic Types
-
-INNELI will support generic programming.
-
-Example:
-
-```inneli
-struct Box<T> {
-    value: T
-}
-```
-
-Generic functions:
-
-```inneli
-func identity<T>(value: T) -> T {
-    return value
-}
-```
-
-Generic type constraints will be supported in a future implementation stage.
-
-# 14. Type Compatibility
-
-Types must follow explicitly defined compatibility rules.
-
-The compiler must not silently allow unsafe conversions.
-
-Type compatibility will be evaluated during semantic analysis.
-
-# 15. Numeric Operations
-
-Numeric operations must define:
-
-- Operand compatibility.
-- Result type.
-- Overflow behavior.
-- Division behavior.
-- Integer division.
-- Floating-point division.
-- Remainder behavior.
-
-Mixed numeric operations will require explicit conversions unless a specific safe conversion rule is defined.
-
-# 16. Function Types
-
-INNELI will support function types.
-
-Example:
-
-```inneli
-func calculate(a: Int, b: Int) -> Int {
-    return a + b
-}
-```
-
-Function signatures define parameter types and return types.
-
-Function type compatibility will be checked during compilation.
+- Generic arguments.
+- Optional values.
+- Result values.
 
 # 17. Type Errors
 
@@ -494,18 +583,20 @@ The compiler must identify:
 - Incorrect return types.
 - Invalid collection elements.
 - Invalid conversions.
-- Missing required type information.
+- Ambiguous type inference.
 - Invalid generic arguments.
+- Invalid optional operations.
+- Invalid Result operations.
 
-Diagnostics must contain source locations and actionable explanations.
+Diagnostics must include source locations and actionable explanations.
 
 # 18. Memory Representation
 
-Primitive types will use well-defined representations.
+Primitive types must have documented representations.
 
-Composite types will follow documented runtime representation rules.
+Composite types must follow the runtime representation rules.
 
-The language must maintain clear distinctions between:
+The language must distinguish between:
 
 - Value types.
 - Reference types.
@@ -513,7 +604,7 @@ The language must maintain clear distinctions between:
 - Borrowed references.
 - Shared references.
 
-Detailed memory semantics will be defined in the ownership and memory model specification.
+Detailed memory and ownership semantics are defined in Specification 008.
 
 # 19. Compatibility
 
@@ -523,8 +614,27 @@ Breaking changes must be reviewed before stable releases.
 
 Compiler conformance tests must validate type-checking behavior.
 
-# 20. Status
+# 20. Implementation Priorities
 
-This document defines the initial type system design for INNELI 0.1.0.
+Initial implementation:
 
-The specification is a draft and requires implementation validation before the stable release.
+- Primitive types.
+- Type annotations.
+- Type inference for basic expressions.
+- Variable assignment checking.
+- Function argument checking.
+- Function return checking.
+- Basic arrays.
+- Basic tuples.
+- Numeric compatibility.
+- Basic Option and Result type definitions.
+
+Advanced generics, trait-like constraints, and complex type inference may be implemented in later releases.
+
+# 21. Status
+
+This document defines the revised initial type-system design for INNELI 0.1.0.
+
+It remains a draft until validated against the grammar, expression semantics, ownership model, and runtime representation.
+
+**End of Specification 004 — Data Types and Type System**

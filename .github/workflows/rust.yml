@@ -1,0 +1,30 @@
+name: INNELI Rust CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Build and Test INNELI
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Check formatting
+        working-directory: compiler
+        run: cargo fmt --all -- --check
+
+      - name: Compile tests
+        working-directory: compiler
+        run: cargo check --workspace --tests
+
+      - name: Run tests
+        working-directory: compiler
+        run: cargo test --workspace
