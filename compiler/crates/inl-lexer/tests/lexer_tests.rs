@@ -394,3 +394,30 @@ fn test_numeric_error_recovery() {
         assert_eq!(tokens.last().unwrap().kind, TokenKind::Eof);
     }
 }
+
+#[test]
+fn test_numeric_diagnostic_messages() {
+    let test_cases = [
+        ("0b102", "Digit '2' is not valid in a binary literal"),
+        ("0o89", "Digit '8' is not valid in a octal literal"),
+        ("0xG", "Digit 'G' is not valid in a hexadecimal literal"),
+        ("0x", "Missing digits in hexadecimal literal"),
+        (
+            "0b1__0",
+            "Invalid digit separator: underscores must appear between digits",
+        ),
+        ("12.", "Missing digits in fractional literal"),
+        ("1e+", "Missing digits in exponent literal"),
+    ];
+
+    for (source, expected_message) in test_cases {
+        let (_tokens, errors) = Lexer::new(source).tokenize();
+
+        assert_eq!(errors.len(), 1, "Unexpected error count for: {source}");
+
+        assert_eq!(
+            errors[0].message, expected_message,
+            "Unexpected diagnostic for: {source}"
+        );
+    }
+}

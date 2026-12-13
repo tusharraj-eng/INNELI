@@ -257,63 +257,34 @@ impl<'a> Lexer<'a> {
         let column = self.column;
 
         let mut kind = TokenKind::Integer;
-        let mut valid = true;
+        let mut error_message: Option<String> = None;
 
-        // Binary, octal and hexadecimal prefixes
+        // Binary, octal and hexadecimal integer literals.
         if self.peek() == Some('0') {
-            match self.peek_next() {
-                Some('b' | 'B') => {
-                    self.advance();
-                    self.advance();
+            let radix_info = match self.peek_next() {
+                Some('b' | 'B') => Some((2, "binary")),
+                Some('o' | 'O') => Some((8, "octal")),
+                Some('x' | 'X') => Some((16, "hexadecimal")),
+                _ => None,
+            };
 
-                    let digits_start = self.cursor;
-                    self.scan_radix_digits();
+            if let Some((radix, description)) = radix_info {
+                self.advance();
+                self.advance();
 
-                    let digits = &self.source[digits_start..self.cursor];
+                let digits_start = self.cursor;
 
-                    if !is_valid_digit_sequence(digits, 2) {
-                        valid = false;
-                    }
+                self.scan_radix_digits();
+
+                let digits = &self.source[digits_start..self.cursor];
+
+                if let Err(message) = validate_digit_sequence(digits, radix, description) {
+                    error_message = Some(message);
                 }
 
-                Some('o' | 'O') => {
-                    self.advance();
-                    self.advance();
-
-                    let digits_start = self.cursor;
-                    self.scan_radix_digits();
-
-                    let digits = &self.source[digits_start..self.cursor];
-
-                    if !is_valid_digit_sequence(digits, 8) {
-                        valid = false;
-                    }
-                }
-
-                Some('x' | 'X') => {
-                    self.advance();
-                    self.advance();
-
-                    let digits_start = self.cursor;
-                    self.scan_radix_digits();
-
-                    let digits = &self.source[digits_start..self.cursor];
-
-                    if !is_valid_digit_sequence(digits, 16) {
-                        valid = false;
-                    }
-                }
-
-                _ => {}
-            }
-
-            if matches!(
-                self.source[start..self.cursor].get(1..2),
-                Some("b" | "B" | "o" | "O" | "x" | "X")
-            ) {
-                if !valid {
+                if let Some(message) = error_message {
                     self.errors.push(LexError {
-                        message: "Invalid integer literal".to_string(),
+                        message,
                         span: self.current_span(start, line, column),
                     });
                 }
@@ -323,36 +294,33 @@ impl<'a> Lexer<'a> {
             }
         }
 
-        // Decimal integer digits
-        if !matches!(self.peek(), Some('0'..='9')) {
-            self.scan_decimal_digits();
-        } else {
-            self.scan_decimal_digits();
-        }
+        // Decimal integer digits.
+        self.scan_decimal_digits();
 
         let integer_end = self.cursor;
         let integer_digits = &self.source[start..integer_end];
 
-        if !is_valid_digit_sequence(integer_digits, 10) {
-            valid = false;
+        if let Err(message) = validate_digit_sequence(integer_digits, 10, "decimal") {
+            error_message = Some(message);
         }
 
-        // Fractional part
+        // Fractional part.
         if self.peek() == Some('.') && self.peek_next() != Some('.') {
             kind = TokenKind::Float;
             self.advance();
 
             let fraction_start = self.cursor;
+
             self.scan_decimal_digits();
 
             let fraction = &self.source[fraction_start..self.cursor];
 
-            if !is_valid_digit_sequence(fraction, 10) {
-                valid = false;
+            if let Err(message) = validate_digit_sequence(fraction, 10, "fractional") {
+                error_message = Some(message);
             }
         }
 
-        // Scientific notation
+        // Scientific notation.
         if matches!(self.peek(), Some('e' | 'E')) {
             kind = TokenKind::Float;
             self.advance();
@@ -362,18 +330,19 @@ impl<'a> Lexer<'a> {
             }
 
             let exponent_start = self.cursor;
+
             self.scan_decimal_digits();
 
             let exponent = &self.source[exponent_start..self.cursor];
 
-            if !is_valid_digit_sequence(exponent, 10) {
-                valid = false;
+            if let Err(message) = validate_digit_sequence(exponent, 10, "exponent") {
+                error_message = Some(message);
             }
         }
 
-        if !valid {
+        if let Some(message) = error_message {
             self.errors.push(LexError {
-                message: "Invalid numeric literal".to_string(),
+                message,
                 span: self.current_span(start, line, column),
             });
         }
@@ -700,9 +669,9 @@ impl<'a> Lexer<'a> {
     }
 }
 
-fn is_valid_digit_sequence(value: &str, radix: u32) -> bool {
+fn validate_digit_sequence(value: &str, radix: u32, description: &str) -> Result<(), String> {
     if value.is_empty() {
-        return false;
+        return Err(format!("Missing digits in {description} literal"));
     }
 
     let chars: Vec<char> = value.chars().collect();
@@ -715,12 +684,17 @@ fn is_valid_digit_sequence(value: &str, radix: u32) -> bool {
                 index + 1 < chars.len() && chars[index + 1].to_digit(radix).is_some();
 
             if !previous_is_digit || !next_is_digit {
-                return false;
+                return Err(
+                    "Invalid digit separator: underscores must appear between digits".to_string(),
+                );
             }
         } else if ch.to_digit(radix).is_none() {
-            return false;
+            return Err(format!(
+                "Digit '{}' is not valid in a {} literal",
+                ch, description
+            ));
         }
     }
 
-    true
+    Ok(())
 }
