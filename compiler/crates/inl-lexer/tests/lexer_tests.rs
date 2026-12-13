@@ -360,3 +360,37 @@ fn test_valid_float_with_digit_separators() {
     assert_eq!(tokens[0].kind, TokenKind::Float);
     assert_eq!(tokens[0].lexeme, "1_2.3_4e5_6");
 }
+
+#[test]
+fn test_numeric_error_recovery() {
+    let test_cases = [
+        ("let x = 0xG; let y = 100;", "100"),
+        ("let x = 0b102; let y = 200;", "200"),
+        ("let x = 0o89; let y = 300;", "300"),
+        ("let x = 0x; let y = 400;", "400"),
+    ];
+
+    for (source, expected_value) in test_cases {
+        let (tokens, errors) = Lexer::new(source).tokenize();
+
+        // Exactly one numeric error should be reported.
+        assert_eq!(errors.len(), 1, "Unexpected error count for: {source}");
+
+        // Both declarations should be tokenized.
+        let let_count = tokens
+            .iter()
+            .filter(|token| token.kind == TokenKind::Let)
+            .count();
+
+        assert_eq!(let_count, 2, "Lexer failed to recover for: {source}");
+
+        // The second declaration's value must still be present.
+        assert!(
+            tokens.iter().any(|token| token.lexeme == expected_value),
+            "Expected value {expected_value} was not tokenized"
+        );
+
+        // Tokenization must reach EOF.
+        assert_eq!(tokens.last().unwrap().kind, TokenKind::Eof);
+    }
+}
