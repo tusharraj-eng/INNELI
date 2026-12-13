@@ -88,3 +88,37 @@ fn test_arrow_operator() {
     assert_eq!(tokens[0].kind, TokenKind::Arrow);
     assert_eq!(tokens[1].kind, TokenKind::Eof);
 }
+
+#[test]
+fn test_windows_crlf_line_tracking() {
+    let source = "let age = 20\r\nlet name = \"INNELI\"";
+
+    let (tokens, errors) = Lexer::new(source).tokenize();
+
+    assert!(errors.is_empty());
+
+    let name_token = tokens
+        .iter()
+        .find(|token| token.lexeme == "name")
+        .expect("Expected name identifier");
+
+    assert_eq!(name_token.span.line, 2);
+    assert_eq!(name_token.span.column, 5);
+}
+
+#[test]
+fn test_unix_lf_line_tracking() {
+    let source = "let age = 20\nlet name = \"INNELI\"";
+
+    let (tokens, errors) = Lexer::new(source).tokenize();
+
+    assert!(errors.is_empty());
+
+    let name_token = tokens
+        .iter()
+        .find(|token| token.lexeme == "name")
+        .expect("Expected name identifier");
+
+    assert_eq!(name_token.span.line, 2);
+    assert_eq!(name_token.span.column, 5);
+}

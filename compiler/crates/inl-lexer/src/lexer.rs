@@ -480,11 +480,22 @@ impl<'a> Lexer<'a> {
 
         self.cursor += ch.len_utf8();
 
-        if ch == '\n' || ch == '\r' {
-            self.line += 1;
-            self.column = 1;
-        } else {
-            self.column += 1;
+        match ch {
+            '\r' => {
+                self.line += 1;
+                self.column = 1;
+            }
+            '\n' => {
+                let previous_was_cr = self.source[..self.cursor].ends_with("\r\n");
+
+                if !previous_was_cr {
+                    self.line += 1;
+                    self.column = 1;
+                }
+            }
+            _ => {
+                self.column += 1;
+            }
         }
 
         Some(ch)
