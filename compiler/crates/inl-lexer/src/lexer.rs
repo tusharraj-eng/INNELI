@@ -256,47 +256,141 @@ impl<'a> Lexer<'a> {
         let line = self.line;
         let column = self.column;
 
-        while matches!(self.peek(), Some('0'..='9' | '_')) {
-            self.advance();
-        }
-
         let mut kind = TokenKind::Integer;
+        let mut valid = true;
 
-        if self.peek() == Some('.')
-            && self.peek_next() != Some('.')
-            && matches!(self.peek_next(), Some('0'..='9'))
-        {
-            kind = TokenKind::Float;
+        // Binary, octal and hexadecimal prefixes
+        if self.peek() == Some('0') {
+            match self.peek_next() {
+                Some('b' | 'B') => {
+                    self.advance();
+                    self.advance();
 
-            self.advance();
+                    let digits_start = self.cursor;
+                    self.scan_radix_digits();
 
-            while matches!(self.peek(), Some('0'..='9' | '_')) {
-                self.advance();
+                    let digits = &self.source[digits_start..self.cursor];
+
+                    if !is_valid_digit_sequence(digits, 2) {
+                        valid = false;
+                    }
+                }
+
+                Some('o' | 'O') => {
+                    self.advance();
+                    self.advance();
+
+                    let digits_start = self.cursor;
+                    self.scan_radix_digits();
+
+                    let digits = &self.source[digits_start..self.cursor];
+
+                    if !is_valid_digit_sequence(digits, 8) {
+                        valid = false;
+                    }
+                }
+
+                Some('x' | 'X') => {
+                    self.advance();
+                    self.advance();
+
+                    let digits_start = self.cursor;
+                    self.scan_radix_digits();
+
+                    let digits = &self.source[digits_start..self.cursor];
+
+                    if !is_valid_digit_sequence(digits, 16) {
+                        valid = false;
+                    }
+                }
+
+                _ => {}
+            }
+
+            if matches!(
+                self.source[start..self.cursor].get(1..2),
+                Some("b" | "B" | "o" | "O" | "x" | "X")
+            ) {
+                if !valid {
+                    self.errors.push(LexError {
+                        message: "Invalid integer literal".to_string(),
+                        span: self.current_span(start, line, column),
+                    });
+                }
+
+                self.emit(TokenKind::Integer, start, line, column);
+                return;
             }
         }
 
+        // Decimal integer digits
+        if !matches!(self.peek(), Some('0'..='9')) {
+            self.scan_decimal_digits();
+        } else {
+            self.scan_decimal_digits();
+        }
+
+        let integer_end = self.cursor;
+        let integer_digits = &self.source[start..integer_end];
+
+        if !is_valid_digit_sequence(integer_digits, 10) {
+            valid = false;
+        }
+
+        // Fractional part
+        if self.peek() == Some('.') && self.peek_next() != Some('.') {
+            kind = TokenKind::Float;
+            self.advance();
+
+            let fraction_start = self.cursor;
+            self.scan_decimal_digits();
+
+            let fraction = &self.source[fraction_start..self.cursor];
+
+            if !is_valid_digit_sequence(fraction, 10) {
+                valid = false;
+            }
+        }
+
+        // Scientific notation
         if matches!(self.peek(), Some('e' | 'E')) {
             kind = TokenKind::Float;
-
             self.advance();
 
             if matches!(self.peek(), Some('+' | '-')) {
                 self.advance();
             }
 
-            if !matches!(self.peek(), Some('0'..='9')) {
-                self.errors.push(LexError {
-                    message: "Invalid floating-point exponent".to_string(),
-                    span: self.current_span(start, line, column),
-                });
-            } else {
-                while matches!(self.peek(), Some('0'..='9' | '_')) {
-                    self.advance();
-                }
+            let exponent_start = self.cursor;
+            self.scan_decimal_digits();
+
+            let exponent = &self.source[exponent_start..self.cursor];
+
+            if !is_valid_digit_sequence(exponent, 10) {
+                valid = false;
             }
         }
 
+        if !valid {
+            self.errors.push(LexError {
+                message: "Invalid numeric literal".to_string(),
+                span: self.current_span(start, line, column),
+            });
+        }
+
         self.emit(kind, start, line, column);
+    }
+
+    fn scan_decimal_digits(&mut self) {
+        while matches!(self.peek(), Some('0'..='9' | '_')) {
+            self.advance();
+        }
+    }
+
+    fn scan_radix_digits(&mut self) {
+        while matches!(self.peek(), Some('a'..='z' | 'A'..='Z' | '0'..='9' | '_')) {
+            self.advance();
+        }
     }
 
     fn scan_string(&mut self) {
@@ -604,4 +698,29 @@ impl<'a> Lexer<'a> {
     fn is_at_end(&self) -> bool {
         self.cursor >= self.source.len()
     }
+}
+
+fn is_valid_digit_sequence(value: &str, radix: u32) -> bool {
+    if value.is_empty() {
+        return false;
+    }
+
+    let chars: Vec<char> = value.chars().collect();
+
+    for (index, ch) in chars.iter().enumerate() {
+        if *ch == '_' {
+            let previous_is_digit = index > 0 && chars[index - 1].to_digit(radix).is_some();
+
+            let next_is_digit =
+                index + 1 < chars.len() && chars[index + 1].to_digit(radix).is_some();
+
+            if !previous_is_digit || !next_is_digit {
+                return false;
+            }
+        } else if ch.to_digit(radix).is_none() {
+            return false;
+        }
+    }
+
+    true
 }

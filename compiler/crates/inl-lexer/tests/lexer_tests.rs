@@ -166,3 +166,134 @@ fn test_invalid_multi_character_literal() {
         "Character literal must contain exactly one character"
     );
 }
+
+#[test]
+fn test_decimal_integer() {
+    let source = "12345";
+
+    let (tokens, errors) = Lexer::new(source).tokenize();
+
+    assert!(errors.is_empty());
+    assert_eq!(tokens[0].kind, TokenKind::Integer);
+    assert_eq!(tokens[0].lexeme, "12345");
+}
+
+#[test]
+fn test_binary_integer() {
+    let source = "0b1010";
+
+    let (tokens, errors) = Lexer::new(source).tokenize();
+
+    assert!(errors.is_empty());
+    assert_eq!(tokens[0].kind, TokenKind::Integer);
+    assert_eq!(tokens[0].lexeme, "0b1010");
+}
+
+#[test]
+fn test_octal_integer() {
+    let source = "0o17";
+
+    let (tokens, errors) = Lexer::new(source).tokenize();
+
+    assert!(errors.is_empty());
+    assert_eq!(tokens[0].kind, TokenKind::Integer);
+}
+
+#[test]
+fn test_hexadecimal_integer() {
+    let source = "0xFF";
+
+    let (tokens, errors) = Lexer::new(source).tokenize();
+
+    assert!(errors.is_empty());
+    assert_eq!(tokens[0].kind, TokenKind::Integer);
+}
+
+#[test]
+fn test_floating_point() {
+    let source = "12.56";
+
+    let (tokens, errors) = Lexer::new(source).tokenize();
+
+    assert!(errors.is_empty());
+    assert_eq!(tokens[0].kind, TokenKind::Float);
+}
+
+#[test]
+fn test_scientific_notation() {
+    let source = "1.25e3";
+
+    let (tokens, errors) = Lexer::new(source).tokenize();
+
+    assert!(errors.is_empty());
+    assert_eq!(tokens[0].kind, TokenKind::Float);
+}
+
+#[test]
+fn test_numeric_digit_separators() {
+    let source = "1_000_000";
+
+    let (tokens, errors) = Lexer::new(source).tokenize();
+
+    assert!(errors.is_empty());
+    assert_eq!(tokens[0].kind, TokenKind::Integer);
+}
+
+#[test]
+fn test_invalid_binary_number() {
+    let source = "0b102";
+
+    let (tokens, errors) = Lexer::new(source).tokenize();
+
+    assert_eq!(errors.len(), 1);
+    assert_eq!(tokens[0].kind, TokenKind::Integer);
+}
+
+#[test]
+fn test_invalid_hexadecimal_number() {
+    let source = "0x";
+
+    let (_tokens, errors) = Lexer::new(source).tokenize();
+
+    assert_eq!(errors.len(), 1);
+}
+
+#[test]
+fn test_invalid_numeric_separators() {
+    let source = "1__000";
+
+    let (_tokens, errors) = Lexer::new(source).tokenize();
+
+    assert_eq!(errors.len(), 1);
+}
+
+#[test]
+fn test_invalid_trailing_decimal_point() {
+    let source = "12.";
+
+    let (_tokens, errors) = Lexer::new(source).tokenize();
+
+    assert_eq!(errors.len(), 1);
+}
+
+#[test]
+fn test_invalid_scientific_exponent() {
+    let source = "1e+";
+
+    let (_tokens, errors) = Lexer::new(source).tokenize();
+
+    assert_eq!(errors.len(), 1);
+}
+
+#[test]
+fn test_range_after_integer() {
+    let source = "1..10";
+
+    let (tokens, errors) = Lexer::new(source).tokenize();
+
+    assert!(errors.is_empty());
+
+    assert_eq!(tokens[0].kind, TokenKind::Integer);
+    assert_eq!(tokens[1].kind, TokenKind::Range);
+    assert_eq!(tokens[2].kind, TokenKind::Integer);
+}
