@@ -74,7 +74,13 @@ impl<'a> Lexer<'a> {
 
             '+' => self.scan_operator(TokenKind::Plus, Some(('=', TokenKind::PlusEqual))),
 
-            '-' => self.scan_operator(TokenKind::Minus, Some(('=', TokenKind::MinusEqual))),
+            '-' => self.scan_multi_operator(
+                TokenKind::Minus,
+                [
+                    (Some('='), TokenKind::MinusEqual),
+                    (Some('>'), TokenKind::Arrow),
+                ],
+            ),
 
             '*' => self.scan_operator(TokenKind::Star, Some(('=', TokenKind::StarEqual))),
 

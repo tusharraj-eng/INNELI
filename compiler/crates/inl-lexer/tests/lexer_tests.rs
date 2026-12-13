@@ -78,3 +78,13 @@ fn test_unterminated_string() {
 
     assert_eq!(errors.len(), 1);
 }
+
+#[test]
+fn test_arrow_operator() {
+    let source = "->";
+    let (tokens, errors) = Lexer::new(source).tokenize();
+
+    assert!(errors.is_empty());
+    assert_eq!(tokens[0].kind, TokenKind::Arrow);
+    assert_eq!(tokens[1].kind, TokenKind::Eof);
+}
