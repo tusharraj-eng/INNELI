@@ -1,7 +1,8 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/inl-lexer"
+    "crates/inl-lexer",
+    "crates/inl-parser"
 ]
 
 [workspace.package]
