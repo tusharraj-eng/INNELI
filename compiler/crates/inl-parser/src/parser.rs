@@ -106,6 +106,74 @@ impl Parser {
         &self.errors
     }
 
+    fn binary_operator(kind: TokenKind) -> Option<(u8, crate::expression::BinaryOperator)> {
+        use crate::expression::BinaryOperator::*;
+
+        let result = match kind {
+            // Multiplication, division, remainder
+            TokenKind::Star => (10, Multiply),
+            TokenKind::Slash => (10, Divide),
+            TokenKind::Percent => (10, Remainder),
+
+            // Addition and subtraction
+            TokenKind::Plus => (9, Add),
+            TokenKind::Minus => (9, Subtract),
+
+            // Bitwise operators
+            TokenKind::ShiftLeft => (8, ShiftLeft),
+            TokenKind::ShiftRight => (8, ShiftRight),
+
+            TokenKind::Less => (7, Less),
+            TokenKind::Greater => (7, Greater),
+            TokenKind::LessEqual => (7, LessEqual),
+            TokenKind::GreaterEqual => (7, GreaterEqual),
+
+            TokenKind::EqualEqual => (6, Equal),
+            TokenKind::BangEqual => (6, NotEqual),
+
+            TokenKind::Ampersand => (5, BitwiseAnd),
+            TokenKind::Caret => (4, BitwiseXor),
+            TokenKind::Pipe => (3, BitwiseOr),
+
+            TokenKind::And => (2, And),
+            TokenKind::Or => (1, Or),
+
+            _ => return None,
+        };
+
+        Some(result)
+    }
+
+    fn parse_unary_expression(&mut self) -> Result<Expression, ParseError> {
+        use crate::expression::UnaryOperator;
+
+        let operator = match self.current_token().kind {
+            TokenKind::Plus => Some(UnaryOperator::Positive),
+            TokenKind::Minus => Some(UnaryOperator::Negative),
+            TokenKind::Bang | TokenKind::Not => Some(UnaryOperator::Not),
+            TokenKind::Tilde => Some(UnaryOperator::BitwiseNot),
+            _ => None,
+        };
+
+        if let Some(operator) = operator {
+            let token = self.advance();
+
+            let operand = self.parse_unary_expression()?;
+
+            let span = Self::combine_spans(token.span, operand.span);
+
+            return Ok(Expression {
+                kind: ExpressionKind::Unary {
+                    operator,
+                    operand: Box::new(operand),
+                },
+                span,
+            });
+        }
+
+        self.parse_primary_expression()
+    }
+
     // --------------------------------------------------
     // PROGRAM PARSER
     // --------------------------------------------------
@@ -274,8 +342,47 @@ impl Parser {
     // EXPRESSION PARSER
     // --------------------------------------------------
 
+    // --------------------------------------------------
+    // EXPRESSION PARSER
+    // --------------------------------------------------
+
     fn parse_expression(&mut self) -> Result<Expression, ParseError> {
-        self.parse_primary_expression()
+        self.parse_precedence(1)
+    }
+
+    fn parse_precedence(&mut self, min_precedence: u8) -> Result<Expression, ParseError> {
+        let mut left = self.parse_unary_expression()?;
+
+        loop {
+            let Some((precedence, operator)) = Self::binary_operator(self.current_token().kind)
+            else {
+                break;
+            };
+
+            if precedence < min_precedence {
+                break;
+            }
+
+            self.advance();
+
+            // Newline after a binary operator is a continuation.
+            self.skip_newlines();
+
+            let right = self.parse_precedence(precedence + 1)?;
+
+            let span = Self::combine_spans(left.span, right.span);
+
+            left = Expression {
+                kind: ExpressionKind::Binary {
+                    left: Box::new(left),
+                    operator,
+                    right: Box::new(right),
+                },
+                span,
+            };
+        }
+
+        Ok(left)
     }
 
     fn parse_primary_expression(&mut self) -> Result<Expression, ParseError> {
