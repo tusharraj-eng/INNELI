@@ -436,3 +436,40 @@ fn test_multiple_numeric_diagnostics() {
             .all(|error| { error.message.contains("Invalid digit separator") })
     );
 }
+
+#[test]
+fn test_numeric_diagnostics_have_exact_spans() {
+    let source = "1_.2_";
+
+    let (_tokens, errors) = Lexer::new(source).tokenize();
+
+    assert_eq!(errors.len(), 2);
+
+    // First invalid underscore.
+    assert_eq!(errors[0].span.start, 1);
+    assert_eq!(errors[0].span.end, 2);
+    assert_eq!(errors[0].span.line, 1);
+    assert_eq!(errors[0].span.column, 2);
+    assert_eq!(errors[0].span.end_column, 3);
+
+    // Second invalid underscore.
+    assert_eq!(errors[1].span.start, 4);
+    assert_eq!(errors[1].span.end, 5);
+    assert_eq!(errors[1].span.line, 1);
+    assert_eq!(errors[1].span.column, 5);
+    assert_eq!(errors[1].span.end_column, 6);
+}
+
+#[test]
+fn test_missing_radix_digits_have_zero_width_span() {
+    let source = "0x";
+
+    let (_tokens, errors) = Lexer::new(source).tokenize();
+
+    assert_eq!(errors.len(), 1);
+
+    assert_eq!(errors[0].span.start, 2);
+    assert_eq!(errors[0].span.end, 2);
+    assert_eq!(errors[0].span.line, 1);
+    assert_eq!(errors[0].span.column, 3);
+}

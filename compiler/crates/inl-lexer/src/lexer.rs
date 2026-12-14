@@ -257,7 +257,6 @@ impl<'a> Lexer<'a> {
         let column = self.column;
 
         let mut kind = TokenKind::Integer;
-        let mut error_messages: Vec<String> = Vec::new();
 
         // Binary, octal and hexadecimal integer literals.
         if self.peek() == Some('0') {
@@ -278,16 +277,9 @@ impl<'a> Lexer<'a> {
 
                 let digits = &self.source[digits_start..self.cursor];
 
-                if let Err(message) = validate_digit_sequence(digits, radix, description) {
-                    error_messages.push(message);
-                }
+                let issues = validate_digit_sequence(digits, radix, description, digits_start);
 
-                for message in error_messages {
-                    self.errors.push(LexError {
-                        message,
-                        span: self.current_span(start, line, column),
-                    });
-                }
+                self.record_numeric_issues(issues, start, line, column);
 
                 self.emit(TokenKind::Integer, start, line, column);
                 return;
@@ -300,13 +292,14 @@ impl<'a> Lexer<'a> {
         let integer_end = self.cursor;
         let integer_digits = &self.source[start..integer_end];
 
-        if let Err(message) = validate_digit_sequence(integer_digits, 10, "decimal") {
-            error_messages.push(message);
-        }
+        let issues = validate_digit_sequence(integer_digits, 10, "decimal", start);
+
+        self.record_numeric_issues(issues, start, line, column);
 
         // Fractional part.
         if self.peek() == Some('.') && self.peek_next() != Some('.') {
             kind = TokenKind::Float;
+
             self.advance();
 
             let fraction_start = self.cursor;
@@ -315,14 +308,15 @@ impl<'a> Lexer<'a> {
 
             let fraction = &self.source[fraction_start..self.cursor];
 
-            if let Err(message) = validate_digit_sequence(fraction, 10, "fractional") {
-                error_messages.push(message);
-            }
+            let issues = validate_digit_sequence(fraction, 10, "fractional", fraction_start);
+
+            self.record_numeric_issues(issues, start, line, column);
         }
 
         // Scientific notation.
         if matches!(self.peek(), Some('e' | 'E')) {
             kind = TokenKind::Float;
+
             self.advance();
 
             if matches!(self.peek(), Some('+' | '-')) {
@@ -335,16 +329,9 @@ impl<'a> Lexer<'a> {
 
             let exponent = &self.source[exponent_start..self.cursor];
 
-            if let Err(message) = validate_digit_sequence(exponent, 10, "exponent") {
-                error_messages.push(message);
-            }
-        }
+            let issues = validate_digit_sequence(exponent, 10, "exponent", exponent_start);
 
-        for message in error_messages {
-            self.errors.push(LexError {
-                message,
-                span: self.current_span(start, line, column),
-            });
+            self.record_numeric_issues(issues, start, line, column);
         }
 
         self.emit(kind, start, line, column);
@@ -359,6 +346,31 @@ impl<'a> Lexer<'a> {
     fn scan_radix_digits(&mut self) {
         while matches!(self.peek(), Some('a'..='z' | 'A'..='Z' | '0'..='9' | '_')) {
             self.advance();
+        }
+    }
+
+    fn record_numeric_issues(
+        &mut self,
+        issues: Vec<(String, usize, usize)>,
+        token_start: usize,
+        line: usize,
+        column: usize,
+    ) {
+        for (message, start, end) in issues {
+            let start_column = column + (start - token_start);
+            let end_column = column + (end - token_start);
+
+            self.errors.push(LexError {
+                message,
+                span: Span {
+                    start,
+                    end,
+                    line,
+                    column: start_column,
+                    end_line: line,
+                    end_column,
+                },
+            });
         }
     }
 
@@ -669,32 +681,48 @@ impl<'a> Lexer<'a> {
     }
 }
 
-fn validate_digit_sequence(value: &str, radix: u32, description: &str) -> Result<(), String> {
+fn validate_digit_sequence(
+    value: &str,
+    radix: u32,
+    description: &str,
+    absolute_start: usize,
+) -> Vec<(String, usize, usize)> {
+    let mut issues = Vec::new();
+
     if value.is_empty() {
-        return Err(format!("Missing digits in {description} literal"));
+        issues.push((
+            format!("Missing digits in {description} literal"),
+            absolute_start,
+            absolute_start,
+        ));
+
+        return issues;
     }
 
-    let chars: Vec<char> = value.chars().collect();
+    let chars: Vec<(usize, char)> = value.char_indices().collect();
 
-    for (index, ch) in chars.iter().enumerate() {
+    for (index, (byte_offset, ch)) in chars.iter().enumerate() {
         if *ch == '_' {
-            let previous_is_digit = index > 0 && chars[index - 1].to_digit(radix).is_some();
+            let previous_is_digit = index > 0 && chars[index - 1].1.to_digit(radix).is_some();
 
             let next_is_digit =
-                index + 1 < chars.len() && chars[index + 1].to_digit(radix).is_some();
+                index + 1 < chars.len() && chars[index + 1].1.to_digit(radix).is_some();
 
             if !previous_is_digit || !next_is_digit {
-                return Err(
+                issues.push((
                     "Invalid digit separator: underscores must appear between digits".to_string(),
-                );
+                    absolute_start + byte_offset,
+                    absolute_start + byte_offset + 1,
+                ));
             }
         } else if ch.to_digit(radix).is_none() {
-            return Err(format!(
-                "Digit '{}' is not valid in a {} literal",
-                ch, description
+            issues.push((
+                format!("Digit '{}' is not valid in a {} literal", ch, description),
+                absolute_start + byte_offset,
+                absolute_start + byte_offset + ch.len_utf8(),
             ));
         }
     }
 
-    Ok(())
+    issues
 }
