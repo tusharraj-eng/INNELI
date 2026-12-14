@@ -264,7 +264,13 @@ fn test_invalid_numeric_separators() {
 
     let (_tokens, errors) = Lexer::new(source).tokenize();
 
-    assert_eq!(errors.len(), 1);
+    assert_eq!(errors.len(), 2);
+
+    assert!(
+        errors
+            .iter()
+            .all(|error| { error.message.contains("Invalid digit separator") })
+    );
 }
 
 #[test]
@@ -315,7 +321,18 @@ fn test_invalid_octal_digit() {
 
     let (tokens, errors) = Lexer::new(source).tokenize();
 
-    assert_eq!(errors.len(), 1);
+    assert_eq!(errors.len(), 2);
+
+    assert_eq!(
+        errors[0].message,
+        "Digit '8' is not valid in a octal literal"
+    );
+
+    assert_eq!(
+        errors[1].message,
+        "Digit '9' is not valid in a octal literal"
+    );
+
     assert_eq!(tokens[0].kind, TokenKind::Integer);
     assert_eq!(tokens[0].lexeme, "0o89");
 }
@@ -326,7 +343,14 @@ fn test_invalid_binary_digit_separators() {
 
     let (tokens, errors) = Lexer::new(source).tokenize();
 
-    assert_eq!(errors.len(), 1);
+    assert_eq!(errors.len(), 2);
+
+    assert!(
+        errors
+            .iter()
+            .all(|error| { error.message.contains("Invalid digit separator") })
+    );
+
     assert_eq!(tokens[0].kind, TokenKind::Integer);
     assert_eq!(tokens[0].lexeme, "0b1__0");
 }
@@ -364,19 +388,21 @@ fn test_valid_float_with_digit_separators() {
 #[test]
 fn test_numeric_error_recovery() {
     let test_cases = [
-        ("let x = 0xG; let y = 100;", "100"),
-        ("let x = 0b102; let y = 200;", "200"),
-        ("let x = 0o89; let y = 300;", "300"),
-        ("let x = 0x; let y = 400;", "400"),
+        ("let x = 0xG; let y = 100;", "100", 1),
+        ("let x = 0b102; let y = 200;", "200", 1),
+        ("let x = 0o89; let y = 300;", "300", 2),
+        ("let x = 0x; let y = 400;", "400", 1),
     ];
 
-    for (source, expected_value) in test_cases {
+    for (source, expected_value, expected_errors) in test_cases {
         let (tokens, errors) = Lexer::new(source).tokenize();
 
-        // Exactly one numeric error should be reported.
-        assert_eq!(errors.len(), 1, "Unexpected error count for: {source}");
+        assert_eq!(
+            errors.len(),
+            expected_errors,
+            "Unexpected error count for: {source}"
+        );
 
-        // Both declarations should be tokenized.
         let let_count = tokens
             .iter()
             .filter(|token| token.kind == TokenKind::Let)
@@ -384,41 +410,54 @@ fn test_numeric_error_recovery() {
 
         assert_eq!(let_count, 2, "Lexer failed to recover for: {source}");
 
-        // The second declaration's value must still be present.
         assert!(
             tokens.iter().any(|token| token.lexeme == expected_value),
             "Expected value {expected_value} was not tokenized"
         );
 
-        // Tokenization must reach EOF.
         assert_eq!(tokens.last().unwrap().kind, TokenKind::Eof);
     }
 }
 
 #[test]
 fn test_numeric_diagnostic_messages() {
-    let test_cases = [
-        ("0b102", "Digit '2' is not valid in a binary literal"),
-        ("0o89", "Digit '8' is not valid in a octal literal"),
-        ("0xG", "Digit 'G' is not valid in a hexadecimal literal"),
-        ("0x", "Missing digits in hexadecimal literal"),
+    let test_cases: &[(&str, &[&str])] = &[
+        ("0b102", &["Digit '2' is not valid in a binary literal"]),
+        (
+            "0o89",
+            &[
+                "Digit '8' is not valid in a octal literal",
+                "Digit '9' is not valid in a octal literal",
+            ],
+        ),
+        ("0xG", &["Digit 'G' is not valid in a hexadecimal literal"]),
+        ("0x", &["Missing digits in hexadecimal literal"]),
         (
             "0b1__0",
-            "Invalid digit separator: underscores must appear between digits",
+            &[
+                "Invalid digit separator: underscores must appear between digits",
+                "Invalid digit separator: underscores must appear between digits",
+            ],
         ),
-        ("12.", "Missing digits in fractional literal"),
-        ("1e+", "Missing digits in exponent literal"),
+        ("12.", &["Missing digits in fractional literal"]),
+        ("1e+", &["Missing digits in exponent literal"]),
     ];
 
-    for (source, expected_message) in test_cases {
+    for (source, expected_messages) in test_cases {
         let (_tokens, errors) = Lexer::new(source).tokenize();
 
-        assert_eq!(errors.len(), 1, "Unexpected error count for: {source}");
-
         assert_eq!(
-            errors[0].message, expected_message,
-            "Unexpected diagnostic for: {source}"
+            errors.len(),
+            expected_messages.len(),
+            "Unexpected error count for: {source}"
         );
+
+        for (error, expected_message) in errors.iter().zip(expected_messages.iter()) {
+            assert_eq!(
+                error.message, *expected_message,
+                "Unexpected diagnostic for: {source}"
+            );
+        }
     }
 }
 
