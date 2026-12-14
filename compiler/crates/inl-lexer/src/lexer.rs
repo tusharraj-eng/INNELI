@@ -257,7 +257,7 @@ impl<'a> Lexer<'a> {
         let column = self.column;
 
         let mut kind = TokenKind::Integer;
-        let mut error_message: Option<String> = None;
+        let mut error_messages: Vec<String> = Vec::new();
 
         // Binary, octal and hexadecimal integer literals.
         if self.peek() == Some('0') {
@@ -279,10 +279,10 @@ impl<'a> Lexer<'a> {
                 let digits = &self.source[digits_start..self.cursor];
 
                 if let Err(message) = validate_digit_sequence(digits, radix, description) {
-                    error_message = Some(message);
+                    error_messages.push(message);
                 }
 
-                if let Some(message) = error_message {
+                for message in error_messages {
                     self.errors.push(LexError {
                         message,
                         span: self.current_span(start, line, column),
@@ -301,7 +301,7 @@ impl<'a> Lexer<'a> {
         let integer_digits = &self.source[start..integer_end];
 
         if let Err(message) = validate_digit_sequence(integer_digits, 10, "decimal") {
-            error_message = Some(message);
+            error_messages.push(message);
         }
 
         // Fractional part.
@@ -316,7 +316,7 @@ impl<'a> Lexer<'a> {
             let fraction = &self.source[fraction_start..self.cursor];
 
             if let Err(message) = validate_digit_sequence(fraction, 10, "fractional") {
-                error_message = Some(message);
+                error_messages.push(message);
             }
         }
 
@@ -336,11 +336,11 @@ impl<'a> Lexer<'a> {
             let exponent = &self.source[exponent_start..self.cursor];
 
             if let Err(message) = validate_digit_sequence(exponent, 10, "exponent") {
-                error_message = Some(message);
+                error_messages.push(message);
             }
         }
 
-        if let Some(message) = error_message {
+        for message in error_messages {
             self.errors.push(LexError {
                 message,
                 span: self.current_span(start, line, column),

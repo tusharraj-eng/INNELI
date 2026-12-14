@@ -421,3 +421,18 @@ fn test_numeric_diagnostic_messages() {
         );
     }
 }
+
+#[test]
+fn test_multiple_numeric_diagnostics() {
+    let source = "1_.2_";
+
+    let (_tokens, errors) = Lexer::new(source).tokenize();
+
+    assert_eq!(errors.len(), 2, "Expected two numeric diagnostics");
+
+    assert!(
+        errors
+            .iter()
+            .all(|error| { error.message.contains("Invalid digit separator") })
+    );
+}
