@@ -533,3 +533,24 @@ fn test_numeric_diagnostic_spans_after_newline() {
     assert_eq!(errors[1].span.start, 33);
     assert_eq!(errors[1].span.end, 34);
 }
+
+#[test]
+fn test_numeric_diagnostic_spans_after_unicode() {
+    let source = "let label = \"é\"; let value = 1_.2_";
+
+    let (_tokens, errors) = Lexer::new(source).tokenize();
+
+    assert_eq!(errors.len(), 2);
+
+    // First invalid underscore.
+    assert_eq!(errors[0].span.line, 1);
+    assert_eq!(errors[0].span.column, 31);
+    assert_eq!(errors[0].span.start, 31);
+    assert_eq!(errors[0].span.end, 32);
+
+    // Second invalid underscore.
+    assert_eq!(errors[1].span.line, 1);
+    assert_eq!(errors[1].span.column, 34);
+    assert_eq!(errors[1].span.start, 34);
+    assert_eq!(errors[1].span.end, 35);
+}
