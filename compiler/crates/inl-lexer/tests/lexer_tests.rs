@@ -512,3 +512,24 @@ fn test_missing_radix_digits_have_zero_width_span() {
     assert_eq!(errors[0].span.line, 1);
     assert_eq!(errors[0].span.column, 3);
 }
+
+#[test]
+fn test_numeric_diagnostic_spans_after_newline() {
+    let source = "let first = 10;\nlet second = 1_.2_";
+
+    let (_tokens, errors) = Lexer::new(source).tokenize();
+
+    assert_eq!(errors.len(), 2);
+
+    // First invalid underscore.
+    assert_eq!(errors[0].span.line, 2);
+    assert_eq!(errors[0].span.column, 15);
+    assert_eq!(errors[0].span.start, 30);
+    assert_eq!(errors[0].span.end, 31);
+
+    // Second invalid underscore.
+    assert_eq!(errors[1].span.line, 2);
+    assert_eq!(errors[1].span.column, 18);
+    assert_eq!(errors[1].span.start, 33);
+    assert_eq!(errors[1].span.end, 34);
+}
