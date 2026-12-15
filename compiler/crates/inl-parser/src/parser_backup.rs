@@ -1,0 +1,720 @@
+use inl_lexer::{Lexer, Span, Token, TokenKind};
+
+use crate::ast::{Program, TopLevelItem};
+
+use crate::declaration::{Declaration, Mutability, VariableDeclaration};
+
+use crate::expression::{
+    AssignmentOperator, BinaryOperator, Expression, ExpressionKind, Literal, UnaryOperator,
+};
+
+use crate::types::{TypeExpression, TypeKind};
+
+// ============================================================
+// PARSER ERROR
+// ============================================================
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseError {
+    pub message: String,
+    pub span: Span,
+}
+
+// ============================================================
+// PARSER
+// ============================================================
+
+pub struct Parser {
+    tokens: Vec<Token>,
+    current: usize,
+    errors: Vec<ParseError>,
+}
+
+impl Parser {
+    // ========================================================
+    // INITIALIZATION
+    // ========================================================
+
+    pub fn new(source: &str) -> Self {
+        let lexer = Lexer::new(source);
+        let (tokens, lex_errors) = lexer.tokenize();
+
+        let errors = lex_errors
+            .into_iter()
+            .map(|error| ParseError {
+                message: error.message,
+                span: error.span,
+            })
+            .collect();
+
+        Self {
+            tokens,
+            current: 0,
+            errors,
+        }
+    }
+
+    // ========================================================
+    // TOKEN NAVIGATION
+    // ========================================================
+
+    fn current_token(&self) -> &Token {
+        &self.tokens[self.current]
+    }
+
+    fn check(&self, kind: TokenKind) -> bool {
+        self.current_token().kind == kind
+    }
+
+    fn advance(&mut self) -> Token {
+        let token = self.current_token().clone();
+
+        if !self.is_at_end() {
+            self.current += 1;
+        }
+
+        token
+    }
+
+    fn is_at_end(&self) -> bool {
+        self.check(TokenKind::Eof)
+    }
+
+    fn match_token(&mut self, kind: TokenKind) -> bool {
+        if self.check(kind) {
+            self.advance();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn expect(&mut self, kind: TokenKind, message: &str) -> Result<Token, ParseError> {
+        if self.check(kind) {
+            Ok(self.advance())
+        } else {
+            self.report_error(message)
+        }
+    }
+
+    // ========================================================
+    // SEPARATOR HANDLING
+    // ========================================================
+
+    fn skip_newlines(&mut self) {
+        while self.match_token(TokenKind::Newline) {}
+    }
+
+    fn skip_separators(&mut self) {
+        while self.match_token(TokenKind::Newline) || self.match_token(TokenKind::Semicolon) {}
+    }
+
+    // ========================================================
+    // SOURCE SPANS
+    // ========================================================
+
+    fn combine_spans(start: Span, end: Span) -> Span {
+        Span {
+            start: start.start,
+            end: end.end,
+            line: start.line,
+            column: start.column,
+            end_line: end.end_line,
+            end_column: end.end_column,
+        }
+    }
+
+    // ========================================================
+    // ERROR HANDLING
+    // ========================================================
+
+    pub fn errors(&self) -> &[ParseError] {
+        &self.errors
+    }
+
+    fn report_error<T>(&mut self, message: &str) -> Result<T, ParseError> {
+        let error = ParseError {
+            message: message.to_string(),
+            span: self.current_token().span,
+        };
+
+        self.errors.push(error.clone());
+
+        Err(error)
+    }
+
+    // ========================================================
+    // PROGRAM PARSER
+    // ========================================================
+
+    pub fn parse(&mut self) -> Result<Program, Vec<ParseError>> {
+        let start_span = self.current_token().span;
+
+        let mut items = Vec::new();
+
+        self.skip_separators();
+
+        while !self.is_at_end() {
+            let previous_position = self.current;
+
+            match self.parse_variable_declaration() {
+                Ok(declaration) => {
+                    items.push(TopLevelItem::Declaration(Declaration::Variable(
+                        declaration,
+                    )));
+                }
+
+                Err(_) => {
+                    while !self.is_at_end()
+                        && !self.check(TokenKind::Newline)
+                        && !self.check(TokenKind::Semicolon)
+                    {
+                        self.advance();
+                    }
+                }
+            }
+
+            self.skip_separators();
+
+            if self.current == previous_position && !self.is_at_end() {
+                self.advance();
+            }
+        }
+
+        if !self.errors.is_empty() {
+            return Err(self.errors.clone());
+        }
+
+        let end_span = self.current_token().span;
+
+        Ok(Program::new(
+            items,
+            Some(Self::combine_spans(start_span, end_span)),
+        ))
+    }
+
+    // ========================================================
+    // VARIABLE DECLARATION PARSER
+    // ========================================================
+
+    fn parse_variable_declaration(&mut self) -> Result<VariableDeclaration, ParseError> {
+        let start_token = self.current_token().clone();
+
+        let mutability = match start_token.kind {
+            TokenKind::Let => {
+                self.advance();
+                Mutability::Immutable
+            }
+
+            TokenKind::Mut => {
+                self.advance();
+                Mutability::Mutable
+            }
+
+            TokenKind::Const => {
+                self.advance();
+                Mutability::Constant
+            }
+
+            _ => {
+                return self.report_error("Expected 'let', 'mut', or 'const'");
+            }
+        };
+
+        let name_token = self.expect(
+            TokenKind::Identifier,
+            "Expected a variable name after declaration keyword",
+        )?;
+
+        let name = name_token.lexeme.clone();
+
+        self.skip_newlines();
+
+        let type_annotation = if self.match_token(TokenKind::Colon) {
+            self.skip_newlines();
+            Some(self.parse_type_expression()?)
+        } else {
+            None
+        };
+
+        self.skip_newlines();
+
+        let initializer = if self.match_token(TokenKind::Equal) {
+            self.skip_newlines();
+            Some(self.parse_expression()?)
+        } else {
+            None
+        };
+
+        if mutability == Mutability::Constant && initializer.is_none() {
+            return self.report_error("A constant declaration requires an initializer");
+        }
+
+        if initializer.is_none() && type_annotation.is_none() {
+            return self.report_error("A variable requires an initializer or a type annotation");
+        }
+
+        let end_span = initializer
+            .as_ref()
+            .map(|expression| expression.span)
+            .or_else(|| type_annotation.as_ref().map(|ty| ty.span))
+            .unwrap_or(name_token.span);
+
+        Ok(VariableDeclaration {
+            name,
+            mutability,
+            type_annotation,
+            initializer,
+            span: Self::combine_spans(start_token.span, end_span),
+        })
+    }
+
+    // ========================================================
+    // TYPE EXPRESSION PARSER
+    // ========================================================
+
+    fn parse_type_expression(&mut self) -> Result<TypeExpression, ParseError> {
+        let name_token = self.expect(TokenKind::Identifier, "Expected a type name")?;
+
+        let name = name_token.lexeme.clone();
+
+        if self.match_token(TokenKind::Less) {
+            let mut arguments = Vec::new();
+
+            loop {
+                self.skip_newlines();
+
+                arguments.push(self.parse_type_expression()?);
+
+                self.skip_newlines();
+
+                if !self.match_token(TokenKind::Comma) {
+                    break;
+                }
+            }
+
+            let closing = self.expect(
+                TokenKind::Greater,
+                "Expected '>' after generic type arguments",
+            )?;
+
+            Ok(TypeExpression {
+                kind: TypeKind::Generic { name, arguments },
+                span: Self::combine_spans(name_token.span, closing.span),
+            })
+        } else {
+            Ok(TypeExpression {
+                kind: TypeKind::Named(name),
+                span: name_token.span,
+            })
+        }
+    }
+
+    // ========================================================
+    // EXPRESSION ENTRY POINT
+    // ========================================================
+
+    fn parse_expression(&mut self) -> Result<Expression, ParseError> {
+        self.parse_assignment()
+    }
+
+    // ========================================================
+    // ASSIGNMENT EXPRESSION
+    // ========================================================
+
+    fn parse_assignment(&mut self) -> Result<Expression, ParseError> {
+        let target = self.parse_precedence(1)?;
+
+        let operator = match self.current_token().kind {
+            TokenKind::Equal => Some(AssignmentOperator::Assign),
+            TokenKind::PlusEqual => Some(AssignmentOperator::AddAssign),
+            TokenKind::MinusEqual => Some(AssignmentOperator::SubtractAssign),
+            TokenKind::StarEqual => Some(AssignmentOperator::MultiplyAssign),
+            TokenKind::SlashEqual => Some(AssignmentOperator::DivideAssign),
+            TokenKind::PercentEqual => Some(AssignmentOperator::RemainderAssign),
+            _ => None,
+        };
+
+        let Some(operator) = operator else {
+            return Ok(target);
+        };
+
+        if !Self::is_assignable(&target) {
+            return self.report_error("Invalid assignment target");
+        }
+
+        self.advance();
+        self.skip_newlines();
+
+        let value = self.parse_assignment()?;
+
+        let span = Self::combine_spans(target.span, value.span);
+
+        Ok(Expression {
+            kind: ExpressionKind::Assignment {
+                target: Box::new(target),
+                operator,
+                value: Box::new(value),
+            },
+            span,
+        })
+    }
+
+    fn is_assignable(expression: &Expression) -> bool {
+        matches!(
+            &expression.kind,
+            ExpressionKind::Identifier(_)
+                | ExpressionKind::MemberAccess { .. }
+                | ExpressionKind::Index { .. }
+        )
+    }
+
+    // ========================================================
+    // BINARY EXPRESSION PARSER
+    // ========================================================
+
+    fn parse_precedence(&mut self, min_precedence: u8) -> Result<Expression, ParseError> {
+        let mut left = self.parse_unary_expression()?;
+
+        loop {
+            let Some((precedence, operator)) = Self::binary_operator(self.current_token().kind)
+            else {
+                break;
+            };
+
+            if precedence < min_precedence {
+                break;
+            }
+
+            self.advance();
+            self.skip_newlines();
+
+            let right = self.parse_precedence(precedence + 1)?;
+
+            let span = Self::combine_spans(left.span, right.span);
+
+            left = Expression {
+                kind: ExpressionKind::Binary {
+                    left: Box::new(left),
+                    operator,
+                    right: Box::new(right),
+                },
+                span,
+            };
+        }
+
+        Ok(left)
+    }
+
+    // ========================================================
+    // BINARY OPERATOR PRECEDENCE
+    // ========================================================
+
+    fn binary_operator(kind: TokenKind) -> Option<(u8, BinaryOperator)> {
+        use BinaryOperator::*;
+
+        let result = match kind {
+            TokenKind::Star => (10, Multiply),
+            TokenKind::Slash => (10, Divide),
+            TokenKind::Percent => (10, Remainder),
+
+            TokenKind::Plus => (9, Add),
+            TokenKind::Minus => (9, Subtract),
+
+            TokenKind::ShiftLeft => (8, ShiftLeft),
+            TokenKind::ShiftRight => (8, ShiftRight),
+
+            TokenKind::Less => (7, Less),
+            TokenKind::Greater => (7, Greater),
+            TokenKind::LessEqual => (7, LessEqual),
+            TokenKind::GreaterEqual => (7, GreaterEqual),
+
+            TokenKind::EqualEqual => (6, Equal),
+            TokenKind::BangEqual => (6, NotEqual),
+
+            TokenKind::Ampersand => (5, BitwiseAnd),
+            TokenKind::Caret => (4, BitwiseXor),
+            TokenKind::Pipe => (3, BitwiseOr),
+
+            TokenKind::And => (2, And),
+            TokenKind::Or => (1, Or),
+
+            _ => return None,
+        };
+
+        Some(result)
+    }
+
+    // ========================================================
+    // UNARY EXPRESSION
+    // ========================================================
+
+    fn parse_unary_expression(&mut self) -> Result<Expression, ParseError> {
+        let operator = match self.current_token().kind {
+            TokenKind::Plus => Some(UnaryOperator::Positive),
+            TokenKind::Minus => Some(UnaryOperator::Negative),
+            TokenKind::Bang | TokenKind::Not => Some(UnaryOperator::Not),
+            TokenKind::Tilde => Some(UnaryOperator::BitwiseNot),
+            _ => None,
+        };
+
+        if let Some(operator) = operator {
+            let token = self.advance();
+
+            let operand = self.parse_unary_expression()?;
+
+            let span = Self::combine_spans(token.span, operand.span);
+
+            return Ok(Expression {
+                kind: ExpressionKind::Unary {
+                    operator,
+                    operand: Box::new(operand),
+                },
+                span,
+            });
+        }
+
+        self.parse_postfix_expression()
+    }
+
+    // ========================================================
+    // POSTFIX EXPRESSION PARSER
+    // ========================================================
+
+    fn parse_postfix_expression(&mut self) -> Result<Expression, ParseError> {
+        let mut expression = self.parse_primary_expression()?;
+
+        loop {
+            match self.current_token().kind {
+                // Function call: calculate(10, 20)
+                TokenKind::LeftParen => {
+                    self.advance();
+
+                    self.skip_newlines();
+
+                    let mut arguments = Vec::new();
+
+                    if !self.check(TokenKind::RightParen) {
+                        loop {
+                            arguments.push(self.parse_expression()?);
+
+                            self.skip_newlines();
+
+                            if !self.match_token(TokenKind::Comma) {
+                                break;
+                            }
+
+                            self.skip_newlines();
+
+                            // Allow a trailing comma.
+                            if self.check(TokenKind::RightParen) {
+                                break;
+                            }
+                        }
+                    }
+
+                    let closing = self.expect(
+                        TokenKind::RightParen,
+                        "Expected ')' after function arguments",
+                    )?;
+
+                    let span = Self::combine_spans(expression.span, closing.span);
+
+                    expression = Expression {
+                        kind: ExpressionKind::Call {
+                            callee: Box::new(expression),
+                            arguments,
+                        },
+                        span,
+                    };
+                }
+
+                // Member access: student.name
+                TokenKind::Dot => {
+                    self.advance();
+
+                    let member =
+                        self.expect(TokenKind::Identifier, "Expected a member name after '.'")?;
+
+                    let span = Self::combine_spans(expression.span, member.span);
+
+                    expression = Expression {
+                        kind: ExpressionKind::MemberAccess {
+                            object: Box::new(expression),
+                            member: member.lexeme,
+                        },
+                        span,
+                    };
+                }
+
+                // Indexing: numbers[0]
+                TokenKind::LeftBracket => {
+                    self.advance();
+
+                    self.skip_newlines();
+
+                    let index = self.parse_expression()?;
+
+                    self.skip_newlines();
+
+                    let closing = self.expect(
+                        TokenKind::RightBracket,
+                        "Expected ']' after index expression",
+                    )?;
+
+                    let span = Self::combine_spans(expression.span, closing.span);
+
+                    expression = Expression {
+                        kind: ExpressionKind::Index {
+                            object: Box::new(expression),
+                            index: Box::new(index),
+                        },
+                        span,
+                    };
+                }
+
+                _ => break,
+            }
+        }
+
+        Ok(expression)
+    }
+
+    // ========================================================
+    // PRIMARY EXPRESSION
+    // ========================================================
+
+    fn parse_primary_expression(&mut self) -> Result<Expression, ParseError> {
+        let token = self.current_token().clone();
+
+        match token.kind {
+            TokenKind::Integer => {
+                self.advance();
+
+                Ok(Expression {
+                    kind: ExpressionKind::Literal(Literal::Integer(token.lexeme)),
+                    span: token.span,
+                })
+            }
+
+            TokenKind::Float => {
+                self.advance();
+
+                Ok(Expression {
+                    kind: ExpressionKind::Literal(Literal::Float(token.lexeme)),
+                    span: token.span,
+                })
+            }
+
+            TokenKind::String => {
+                self.advance();
+
+                Ok(Expression {
+                    kind: ExpressionKind::Literal(Literal::String(token.lexeme)),
+                    span: token.span,
+                })
+            }
+
+            TokenKind::Character => {
+                self.advance();
+
+                Ok(Expression {
+                    kind: ExpressionKind::Literal(Literal::Character(token.lexeme)),
+                    span: token.span,
+                })
+            }
+
+            TokenKind::True => {
+                self.advance();
+
+                Ok(Expression {
+                    kind: ExpressionKind::Literal(Literal::Boolean(true)),
+                    span: token.span,
+                })
+            }
+
+            TokenKind::False => {
+                self.advance();
+
+                Ok(Expression {
+                    kind: ExpressionKind::Literal(Literal::Boolean(false)),
+                    span: token.span,
+                })
+            }
+
+            TokenKind::Null => {
+                self.advance();
+
+                Ok(Expression {
+                    kind: ExpressionKind::Literal(Literal::Null),
+                    span: token.span,
+                })
+            }
+
+            TokenKind::Identifier => {
+                self.advance();
+
+                Ok(Expression {
+                    kind: ExpressionKind::Identifier(token.lexeme),
+                    span: token.span,
+                })
+            }
+
+            // Parenthesized expressions.
+            TokenKind::LeftParen => {
+                let opening = self.advance();
+
+                self.skip_newlines();
+
+                let mut expression = self.parse_expression()?;
+
+                self.skip_newlines();
+
+                let closing =
+                    self.expect(TokenKind::RightParen, "Expected ')' after expression")?;
+
+                expression.span = Self::combine_spans(opening.span, closing.span);
+
+                Ok(expression)
+            }
+
+            // Array literals.
+            TokenKind::LeftBracket => {
+                let opening = self.advance();
+
+                self.skip_newlines();
+
+                let mut elements = Vec::new();
+
+                if !self.check(TokenKind::RightBracket) {
+                    loop {
+                        elements.push(self.parse_expression()?);
+
+                        self.skip_newlines();
+
+                        if !self.match_token(TokenKind::Comma) {
+                            break;
+                        }
+
+                        self.skip_newlines();
+
+                        // Allow a trailing comma.
+                        if self.check(TokenKind::RightBracket) {
+                            break;
+                        }
+                    }
+                }
+
+                let closing =
+                    self.expect(TokenKind::RightBracket, "Expected ']' after array elements")?;
+
+                Ok(Expression {
+                    kind: ExpressionKind::Array(elements),
+                    span: Self::combine_spans(opening.span, closing.span),
+                })
+            }
+
+            _ => self.report_error("Expected an expression"),
+        }
+    }
+}

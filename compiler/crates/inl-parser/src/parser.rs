@@ -375,24 +375,32 @@ impl Parser {
 
     fn parse_precedence(&mut self, min_precedence: u8) -> Result<Expression, ParseError> {
         let mut left = self.parse_unary_expression()?;
+        let mut last_non_associative_precedence: Option<u8> = None;
 
         loop {
             let Some((precedence, operator)) = Self::binary_operator(self.current_token().kind)
             else {
                 break;
             };
-
             if precedence < min_precedence {
                 break;
             }
 
+            if Self::is_non_associative_operator(self.current_token().kind) {
+                if last_non_associative_precedence == Some(precedence) {
+                    return self.report_error(
+                        "Range, comparison, and equality operators cannot be chained",
+                    );
+                }
+                last_non_associative_precedence = Some(precedence);
+            } else {
+                last_non_associative_precedence = None;
+            }
+
             self.advance();
             self.skip_newlines();
-
             let right = self.parse_precedence(precedence + 1)?;
-
             let span = Self::combine_spans(left.span, right.span);
-
             left = Expression {
                 kind: ExpressionKind::Binary {
                     left: Box::new(left),
@@ -402,50 +410,54 @@ impl Parser {
                 span,
             };
         }
-
         Ok(left)
     }
 
-    // ========================================================
+    fn is_non_associative_operator(kind: TokenKind) -> bool {
+        matches!(
+            kind,
+            TokenKind::Range
+                | TokenKind::RangeInclusive
+                | TokenKind::Less
+                | TokenKind::Greater
+                | TokenKind::LessEqual
+                | TokenKind::GreaterEqual
+                | TokenKind::EqualEqual
+                | TokenKind::BangEqual
+        )
+    }
+
     // BINARY OPERATOR PRECEDENCE
     // ========================================================
 
     fn binary_operator(kind: TokenKind) -> Option<(u8, BinaryOperator)> {
         use BinaryOperator::*;
-
         let result = match kind {
             TokenKind::Star => (10, Multiply),
             TokenKind::Slash => (10, Divide),
             TokenKind::Percent => (10, Remainder),
-
             TokenKind::Plus => (9, Add),
             TokenKind::Minus => (9, Subtract),
-
-            TokenKind::ShiftLeft => (8, ShiftLeft),
-            TokenKind::ShiftRight => (8, ShiftRight),
-
-            TokenKind::Less => (7, Less),
-            TokenKind::Greater => (7, Greater),
-            TokenKind::LessEqual => (7, LessEqual),
-            TokenKind::GreaterEqual => (7, GreaterEqual),
-
-            TokenKind::EqualEqual => (6, Equal),
-            TokenKind::BangEqual => (6, NotEqual),
-
-            TokenKind::Ampersand => (5, BitwiseAnd),
-            TokenKind::Caret => (4, BitwiseXor),
-            TokenKind::Pipe => (3, BitwiseOr),
-
-            TokenKind::And => (2, And),
-            TokenKind::Or => (1, Or),
-
+            TokenKind::Range => (8, Range),
+            TokenKind::RangeInclusive => (8, RangeInclusive),
+            TokenKind::ShiftLeft => (7, ShiftLeft),
+            TokenKind::ShiftRight => (7, ShiftRight),
+            TokenKind::Less => (6, Less),
+            TokenKind::Greater => (6, Greater),
+            TokenKind::LessEqual => (6, LessEqual),
+            TokenKind::GreaterEqual => (6, GreaterEqual),
+            TokenKind::EqualEqual => (5, Equal),
+            TokenKind::BangEqual => (5, NotEqual),
+            TokenKind::Ampersand => (4, BitwiseAnd),
+            TokenKind::Caret => (3, BitwiseXor),
+            TokenKind::Pipe => (2, BitwiseOr),
+            TokenKind::And => (1, And),
+            TokenKind::Or => (0, Or),
             _ => return None,
         };
-
         Some(result)
     }
 
-    // ========================================================
     // UNARY EXPRESSION
     // ========================================================
 
@@ -573,6 +585,16 @@ impl Parser {
                     };
                 }
 
+                // Error propagation: result?
+                TokenKind::Question => {
+                    let question = self.advance();
+                    let span = Self::combine_spans(expression.span, question.span);
+                    expression = Expression {
+                        kind: ExpressionKind::Propagation(Box::new(expression)),
+                        span,
+                    };
+                }
+
                 _ => break,
             }
         }
@@ -660,21 +682,44 @@ impl Parser {
                 })
             }
 
-            // Parenthesized expressions.
+            // Grouped expressions and tuple literals.
             TokenKind::LeftParen => {
                 let opening = self.advance();
-
                 self.skip_newlines();
 
-                let mut expression = self.parse_expression()?;
+                if self.check(TokenKind::RightParen) {
+                    let closing = self.advance();
+                    return Ok(Expression {
+                        kind: ExpressionKind::Tuple(Vec::new()),
+                        span: Self::combine_spans(opening.span, closing.span),
+                    });
+                }
 
+                let first = self.parse_expression()?;
                 self.skip_newlines();
+                if self.match_token(TokenKind::Comma) {
+                    let mut elements = vec![first];
+                    self.skip_newlines();
+                    while !self.check(TokenKind::RightParen) {
+                        elements.push(self.parse_expression()?);
+                        self.skip_newlines();
+                        if !self.match_token(TokenKind::Comma) {
+                            break;
+                        }
+                        self.skip_newlines();
+                    }
+                    let closing =
+                        self.expect(TokenKind::RightParen, "Expected ')' after tuple elements")?;
+                    return Ok(Expression {
+                        kind: ExpressionKind::Tuple(elements),
+                        span: Self::combine_spans(opening.span, closing.span),
+                    });
+                }
 
                 let closing =
                     self.expect(TokenKind::RightParen, "Expected ')' after expression")?;
-
+                let mut expression = first;
                 expression.span = Self::combine_spans(opening.span, closing.span);
-
                 Ok(expression)
             }
 
