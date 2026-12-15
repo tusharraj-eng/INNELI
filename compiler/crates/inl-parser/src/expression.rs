@@ -88,26 +88,31 @@ pub enum ExpressionKind {
         value: Box<Expression>,
     },
 
+    // Function calls: calculate(10, 20)
     Call {
         callee: Box<Expression>,
         arguments: Vec<Expression>,
     },
 
+    // Member access: student.name
     MemberAccess {
         object: Box<Expression>,
         member: String,
     },
 
+    // Array indexing: numbers[0]
     Index {
         object: Box<Expression>,
         index: Box<Expression>,
     },
 
-    Propagation(Box<Expression>),
-
+    // Array literals: [10, 20, 30]
     Array(Vec<Expression>),
 
+    // Tuple expressions: (10, "INNELI")
     Tuple(Vec<Expression>),
+
+    Propagation(Box<Expression>),
 
     StructInitializer {
         name: String,
