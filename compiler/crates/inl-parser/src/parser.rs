@@ -2,7 +2,10 @@ use inl_lexer::{Lexer, Span, Token, TokenKind};
 
 use crate::ast::{Program, TopLevelItem};
 
-use crate::declaration::{Declaration, Mutability, VariableDeclaration};
+use crate::declaration::{
+    Declaration, FunctionDeclaration, FunctionParameter, Mutability, VariableDeclaration,
+};
+use crate::statement::{Statement, StatementKind};
 
 use crate::expression::{
     AssignmentOperator, BinaryOperator, Expression, ExpressionKind, Literal, UnaryOperator,
@@ -157,13 +160,16 @@ impl Parser {
         while !self.is_at_end() {
             let previous_position = self.current;
 
-            match self.parse_variable_declaration() {
-                Ok(declaration) => {
-                    items.push(TopLevelItem::Declaration(Declaration::Variable(
-                        declaration,
-                    )));
-                }
+            let parsed_item = if self.check(TokenKind::Func) || self.check(TokenKind::Pub) {
+                self.parse_function_declaration()
+                    .map(|function| TopLevelItem::Declaration(Declaration::Function(function)))
+            } else {
+                self.parse_variable_declaration()
+                    .map(|variable| TopLevelItem::Declaration(Declaration::Variable(variable)))
+            };
 
+            match parsed_item {
+                Ok(item) => items.push(item),
                 Err(_) => {
                     while !self.is_at_end()
                         && !self.check(TokenKind::Newline)
@@ -266,6 +272,238 @@ impl Parser {
             type_annotation,
             initializer,
             span: Self::combine_spans(start_token.span, end_span),
+        })
+    }
+
+    // ========================================================
+    // FUNCTION DECLARATIONS
+    // ========================================================
+
+    fn parse_function_declaration(&mut self) -> Result<FunctionDeclaration, ParseError> {
+        // `pub` is accepted syntactically. Visibility metadata will be added
+        // to the AST in a later language-design batch.
+        let start = if self.match_token(TokenKind::Pub) {
+            self.tokens[self.current - 1].span
+        } else {
+            self.current_token().span
+        };
+
+        self.expect(TokenKind::Func, "Expected 'func' after visibility modifier")?;
+        let name = self.expect(TokenKind::Identifier, "Expected a function name")?;
+        self.expect(TokenKind::LeftParen, "Expected '(' after function name")?;
+        self.skip_newlines();
+
+        let mut parameters = Vec::new();
+        if !self.check(TokenKind::RightParen) {
+            loop {
+                let parameter_name =
+                    self.expect(TokenKind::Identifier, "Expected a parameter name")?;
+                self.expect(TokenKind::Colon, "Expected ':' after parameter name")?;
+                self.skip_newlines();
+                let parameter_type = self.parse_type_expression()?;
+                let span = Self::combine_spans(parameter_name.span, parameter_type.span);
+                parameters.push(FunctionParameter {
+                    name: parameter_name.lexeme,
+                    parameter_type,
+                    span,
+                });
+                self.skip_newlines();
+                if !self.match_token(TokenKind::Comma) {
+                    break;
+                }
+                self.skip_newlines();
+                if self.check(TokenKind::RightParen) {
+                    break;
+                }
+            }
+        }
+
+        self.expect(
+            TokenKind::RightParen,
+            "Expected ')' after function parameters",
+        )?;
+        self.skip_newlines();
+
+        let return_type = if self.match_token(TokenKind::Arrow) {
+            self.skip_newlines();
+            Some(self.parse_type_expression()?)
+        } else {
+            None
+        };
+
+        self.skip_newlines();
+        let body = self.parse_block_statement()?;
+        let span = Self::combine_spans(start, body.span);
+
+        Ok(FunctionDeclaration {
+            name: name.lexeme,
+            parameters,
+            return_type,
+            body,
+            span,
+        })
+    }
+
+    // ========================================================
+    // STATEMENTS AND BLOCKS
+    // ========================================================
+
+    fn parse_block_statement(&mut self) -> Result<Statement, ParseError> {
+        let opening = self.expect(TokenKind::LeftBrace, "Expected '{' to start block")?;
+        let mut statements = Vec::new();
+        self.skip_separators();
+
+        while !self.check(TokenKind::RightBrace) && !self.is_at_end() {
+            let previous = self.current;
+            match self.parse_statement() {
+                Ok(statement) => statements.push(statement),
+                Err(_) => {
+                    while !self.is_at_end()
+                        && !self.check(TokenKind::Newline)
+                        && !self.check(TokenKind::Semicolon)
+                        && !self.check(TokenKind::RightBrace)
+                    {
+                        self.advance();
+                    }
+                }
+            }
+            self.skip_separators();
+            if self.current == previous && !self.is_at_end() {
+                self.advance();
+            }
+        }
+
+        let closing = self.expect(TokenKind::RightBrace, "Expected '}' to close block")?;
+        Ok(Statement {
+            kind: StatementKind::Block { statements },
+            span: Self::combine_spans(opening.span, closing.span),
+        })
+    }
+
+    fn parse_statement(&mut self) -> Result<Statement, ParseError> {
+        match self.current_token().kind {
+            TokenKind::LeftBrace => self.parse_block_statement(),
+            TokenKind::Let | TokenKind::Mut | TokenKind::Const => {
+                let variable = self.parse_variable_declaration()?;
+                let span = variable.span;
+                Ok(Statement {
+                    kind: StatementKind::Variable(variable),
+                    span,
+                })
+            }
+            TokenKind::Return => {
+                let start = self.advance();
+                let value = if self.check(TokenKind::Newline)
+                    || self.check(TokenKind::Semicolon)
+                    || self.check(TokenKind::RightBrace)
+                    || self.is_at_end()
+                {
+                    None
+                } else {
+                    Some(self.parse_expression()?)
+                };
+                let end = value.as_ref().map(|expr| expr.span).unwrap_or(start.span);
+                Ok(Statement {
+                    kind: StatementKind::Return(value),
+                    span: Self::combine_spans(start.span, end),
+                })
+            }
+            TokenKind::If => self.parse_if_statement(),
+            TokenKind::While => self.parse_while_statement(),
+            TokenKind::For => self.parse_for_statement(),
+            TokenKind::Break => {
+                let token = self.advance();
+                Ok(Statement {
+                    kind: StatementKind::Break,
+                    span: token.span,
+                })
+            }
+            TokenKind::Continue => {
+                let token = self.advance();
+                Ok(Statement {
+                    kind: StatementKind::Continue,
+                    span: token.span,
+                })
+            }
+            TokenKind::Throw => {
+                let start = self.advance();
+                self.skip_newlines();
+                let expression = self.parse_expression()?;
+                Ok(Statement {
+                    span: Self::combine_spans(start.span, expression.span),
+                    kind: StatementKind::Throw(expression),
+                })
+            }
+            _ => {
+                let expression = self.parse_expression()?;
+                let span = expression.span;
+                Ok(Statement {
+                    kind: StatementKind::Expression(expression),
+                    span,
+                })
+            }
+        }
+    }
+
+    fn parse_if_statement(&mut self) -> Result<Statement, ParseError> {
+        let start = self.advance();
+        self.skip_newlines();
+        let condition = self.parse_expression()?;
+        self.skip_newlines();
+        let then_branch = Box::new(self.parse_block_statement()?);
+        self.skip_newlines();
+        let else_branch = if self.match_token(TokenKind::Else) {
+            self.skip_newlines();
+            if self.check(TokenKind::If) {
+                Some(Box::new(self.parse_if_statement()?))
+            } else {
+                Some(Box::new(self.parse_block_statement()?))
+            }
+        } else {
+            None
+        };
+        let end = else_branch
+            .as_ref()
+            .map(|s| s.span)
+            .unwrap_or(then_branch.span);
+        Ok(Statement {
+            kind: StatementKind::If {
+                condition,
+                then_branch,
+                else_branch,
+            },
+            span: Self::combine_spans(start.span, end),
+        })
+    }
+
+    fn parse_while_statement(&mut self) -> Result<Statement, ParseError> {
+        let start = self.advance();
+        self.skip_newlines();
+        let condition = self.parse_expression()?;
+        self.skip_newlines();
+        let body = Box::new(self.parse_block_statement()?);
+        Ok(Statement {
+            span: Self::combine_spans(start.span, body.span),
+            kind: StatementKind::While { condition, body },
+        })
+    }
+
+    fn parse_for_statement(&mut self) -> Result<Statement, ParseError> {
+        let start = self.advance();
+        self.skip_newlines();
+        let variable = self.expect(TokenKind::Identifier, "Expected loop variable after 'for'")?;
+        self.expect(TokenKind::In, "Expected 'in' after loop variable")?;
+        self.skip_newlines();
+        let iterable = self.parse_expression()?;
+        self.skip_newlines();
+        let body = Box::new(self.parse_block_statement()?);
+        Ok(Statement {
+            span: Self::combine_spans(start.span, body.span),
+            kind: StatementKind::For {
+                variable: variable.lexeme,
+                iterable,
+                body,
+            },
         })
     }
 
