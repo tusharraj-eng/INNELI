@@ -135,3 +135,14 @@ fn test_literal_expression() {
         if value == "21"
     ));
 }
+
+#[test]
+fn test_nested_parenthesized_expression() {
+    let expression = parse_initializer("let result = ((10 + 20) * 5)");
+
+    let ExpressionKind::Binary { operator, .. } = expression else {
+        panic!("Expected binary expression");
+    };
+
+    assert_eq!(operator, BinaryOperator::Multiply);
+}

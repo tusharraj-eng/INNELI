@@ -429,6 +429,24 @@ impl Parser {
                 ExpressionKind::Identifier(token.lexeme)
             }
 
+            // Parenthesized expression
+            TokenKind::LeftParen => {
+                let opening = self.advance();
+
+                self.skip_newlines();
+
+                let mut expression = self.parse_expression()?;
+
+                self.skip_newlines();
+
+                let closing =
+                    self.expect(TokenKind::RightParen, "Expected ')' after expression")?;
+
+                expression.span = Self::combine_spans(opening.span, closing.span);
+
+                return Ok(expression);
+            }
+
             _ => {
                 return self.report_error("Expected an expression");
             }
