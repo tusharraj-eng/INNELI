@@ -12,3 +12,11 @@ version = "0.1.0"
 dependencies = [
  "inl-lexer",
 ]
+
+[[package]]
+name = "inl-semantic"
+version = "0.1.0"
+dependencies = [
+ "inl-lexer",
+ "inl-parser",
+]
