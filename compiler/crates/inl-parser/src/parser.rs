@@ -3,7 +3,8 @@ use inl_lexer::{Lexer, Span, Token, TokenKind};
 use crate::ast::{Program, TopLevelItem};
 
 use crate::declaration::{
-    Declaration, FunctionDeclaration, FunctionParameter, Mutability, VariableDeclaration,
+    Declaration, EnumDeclaration, EnumVariant, FunctionDeclaration, FunctionParameter, Mutability,
+    StructDeclaration, StructField, VariableDeclaration,
 };
 use crate::statement::{Statement, StatementKind};
 
@@ -163,6 +164,12 @@ impl Parser {
             let parsed_item = if self.check(TokenKind::Func) || self.check(TokenKind::Pub) {
                 self.parse_function_declaration()
                     .map(|function| TopLevelItem::Declaration(Declaration::Function(function)))
+            } else if self.check(TokenKind::Struct) {
+                self.parse_struct_declaration()
+                    .map(|item| TopLevelItem::Declaration(Declaration::Struct(item)))
+            } else if self.check(TokenKind::Enum) {
+                self.parse_enum_declaration()
+                    .map(|item| TopLevelItem::Declaration(Declaration::Enum(item)))
             } else {
                 self.parse_variable_declaration()
                     .map(|variable| TopLevelItem::Declaration(Declaration::Variable(variable)))
@@ -508,6 +515,106 @@ impl Parser {
     }
 
     // ========================================================
+    // STRUCT AND ENUM DECLARATIONS
+    // ========================================================
+
+    fn parse_struct_declaration(&mut self) -> Result<StructDeclaration, ParseError> {
+        let start = self.expect(TokenKind::Struct, "Expected 'struct'")?;
+        let name = self.expect(TokenKind::Identifier, "Expected a struct name")?;
+        self.skip_newlines();
+        self.expect(TokenKind::LeftBrace, "Expected '{' after struct name")?;
+        self.skip_separators();
+
+        let mut fields = Vec::new();
+        let mut names = std::collections::HashSet::new();
+        while !self.check(TokenKind::RightBrace) && !self.is_at_end() {
+            let field_name = self.expect(TokenKind::Identifier, "Expected a struct field name")?;
+            if !names.insert(field_name.lexeme.clone()) {
+                return self.report_error("Duplicate struct field name");
+            }
+            self.expect(TokenKind::Colon, "Expected ':' after struct field name")?;
+            self.skip_newlines();
+            let field_type = self.parse_type_expression()?;
+            let span = Self::combine_spans(field_name.span, field_type.span);
+            fields.push(StructField {
+                name: field_name.lexeme,
+                field_type,
+                span,
+            });
+
+            if self.match_token(TokenKind::Comma) {
+                self.skip_separators();
+            } else if self.check(TokenKind::Newline) || self.check(TokenKind::Semicolon) {
+                self.skip_separators();
+            } else if !self.check(TokenKind::RightBrace) {
+                return self.report_error("Expected ',', newline, or '}' after struct field");
+            }
+        }
+        let closing = self.expect(TokenKind::RightBrace, "Expected '}' after struct fields")?;
+        Ok(StructDeclaration {
+            name: name.lexeme,
+            fields,
+            span: Self::combine_spans(start.span, closing.span),
+        })
+    }
+
+    fn parse_enum_declaration(&mut self) -> Result<EnumDeclaration, ParseError> {
+        let start = self.expect(TokenKind::Enum, "Expected 'enum'")?;
+        let name = self.expect(TokenKind::Identifier, "Expected an enum name")?;
+        self.skip_newlines();
+        self.expect(TokenKind::LeftBrace, "Expected '{' after enum name")?;
+        self.skip_separators();
+
+        let mut variants = Vec::new();
+        let mut names = std::collections::HashSet::new();
+        while !self.check(TokenKind::RightBrace) && !self.is_at_end() {
+            let variant_name =
+                self.expect(TokenKind::Identifier, "Expected an enum variant name")?;
+            if !names.insert(variant_name.lexeme.clone()) {
+                return self.report_error("Duplicate enum variant name");
+            }
+            let mut associated_types = Vec::new();
+            let mut end_span = variant_name.span;
+            if self.match_token(TokenKind::LeftParen) {
+                self.skip_newlines();
+                if !self.check(TokenKind::RightParen) {
+                    loop {
+                        associated_types.push(self.parse_type_expression()?);
+                        self.skip_newlines();
+                        if !self.match_token(TokenKind::Comma) {
+                            break;
+                        }
+                        self.skip_newlines();
+                    }
+                }
+                let closing = self.expect(
+                    TokenKind::RightParen,
+                    "Expected ')' after enum variant types",
+                )?;
+                end_span = closing.span;
+            }
+            variants.push(EnumVariant {
+                name: variant_name.lexeme,
+                associated_types,
+                span: Self::combine_spans(variant_name.span, end_span),
+            });
+            if self.match_token(TokenKind::Comma) {
+                self.skip_separators();
+            } else if self.check(TokenKind::Newline) || self.check(TokenKind::Semicolon) {
+                self.skip_separators();
+            } else if !self.check(TokenKind::RightBrace) {
+                return self.report_error("Expected ',', newline, or '}' after enum variant");
+            }
+        }
+        let closing = self.expect(TokenKind::RightBrace, "Expected '}' after enum variants")?;
+        Ok(EnumDeclaration {
+            name: name.lexeme,
+            variants,
+            span: Self::combine_spans(start.span, closing.span),
+        })
+    }
+
+    // ========================================================
     // TYPE EXPRESSION PARSER
     // ========================================================
 
@@ -831,6 +938,58 @@ impl Parser {
                         kind: ExpressionKind::Propagation(Box::new(expression)),
                         span,
                     };
+                }
+
+                // Struct initialization: Student { name: "...", age: 20 }
+                TokenKind::LeftBrace
+                    if matches!(&expression.kind, ExpressionKind::Identifier(_)) =>
+                {
+                    let opening = self.advance();
+                    self.skip_separators();
+                    let struct_name = match &expression.kind {
+                        ExpressionKind::Identifier(name) => name.clone(),
+                        _ => unreachable!(),
+                    };
+                    let mut fields = Vec::new();
+                    let mut field_names = std::collections::HashSet::new();
+                    while !self.check(TokenKind::RightBrace) && !self.is_at_end() {
+                        let field = self.expect(
+                            TokenKind::Identifier,
+                            "Expected a field name in struct initializer",
+                        )?;
+                        if !field_names.insert(field.lexeme.clone()) {
+                            return self.report_error("Duplicate field in struct initializer");
+                        }
+                        self.expect(
+                            TokenKind::Colon,
+                            "Expected ':' after struct initializer field",
+                        )?;
+                        self.skip_newlines();
+                        let value = self.parse_expression()?;
+                        fields.push((field.lexeme, value));
+                        if self.match_token(TokenKind::Comma) {
+                            self.skip_separators();
+                        } else if self.check(TokenKind::Newline) || self.check(TokenKind::Semicolon)
+                        {
+                            self.skip_separators();
+                        } else if !self.check(TokenKind::RightBrace) {
+                            return self.report_error(
+                                "Expected ',', newline, or '}' after struct initializer field",
+                            );
+                        }
+                    }
+                    let closing = self.expect(
+                        TokenKind::RightBrace,
+                        "Expected '}' after struct initializer",
+                    )?;
+                    expression = Expression {
+                        kind: ExpressionKind::StructInitializer {
+                            name: struct_name,
+                            fields,
+                        },
+                        span: Self::combine_spans(expression.span, closing.span),
+                    };
+                    let _ = opening;
                 }
 
                 _ => break,
