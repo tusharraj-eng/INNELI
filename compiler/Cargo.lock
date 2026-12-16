@@ -3,6 +3,14 @@
 version = 4
 
 [[package]]
+name = "inl-ir"
+version = "0.1.0"
+dependencies = [
+ "inl-lexer",
+ "inl-parser",
+]
+
+[[package]]
 name = "inl-lexer"
 version = "0.1.0"
 
