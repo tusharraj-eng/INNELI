@@ -10,6 +10,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "inl-compiler"
+version = "0.1.0"
+dependencies = [
+ "inl-bytecode",
+ "inl-ir",
+ "inl-parser",
+ "inl-semantic",
+ "inl-vm",
+]
+
+[[package]]
 name = "inl-ir"
 version = "0.1.0"
 dependencies = [

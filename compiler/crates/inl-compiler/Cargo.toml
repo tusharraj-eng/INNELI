@@ -1,0 +1,21 @@
+[package]
+name = "inl-compiler"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lib]
+name = "inl_compiler"
+path = "src/lib.rs"
+
+[[bin]]
+name = "inneli"
+path = "src/main.rs"
+
+[dependencies]
+inl-parser = { path = "../inl-parser" }
+inl-semantic = { path = "../inl-semantic" }
+inl-ir = { path = "../inl-ir" }
+inl-bytecode = { path = "../inl-bytecode" }
+inl-vm = { path = "../inl-vm" }
