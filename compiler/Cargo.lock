@@ -35,3 +35,11 @@ dependencies = [
  "inl-lexer",
  "inl-parser",
 ]
+
+[[package]]
+name = "inl-vm"
+version = "0.1.0"
+dependencies = [
+ "inl-bytecode",
+ "inl-ir",
+]

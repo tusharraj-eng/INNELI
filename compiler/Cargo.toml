@@ -5,6 +5,7 @@ members = [
     "crates/inl-parser",
     "crates/inl-semantic",
     "crates/inl-bytecode",
+    "crates/inl-vm",
     "crates/inl-ir"
 ]
 
