@@ -7,8 +7,9 @@ pub mod types;
 
 pub use ast::{Program, TopLevelItem};
 pub use declaration::{
-    Declaration, EnumDeclaration, EnumVariant, FunctionDeclaration, FunctionParameter, Mutability,
-    StructDeclaration, StructField, VariableDeclaration,
+    ClassDeclaration, ClassMember, ClassMethod, ClassProperty, Declaration, EnumDeclaration,
+    EnumVariant, FunctionDeclaration, FunctionParameter, InterfaceDeclaration, InterfaceMethod,
+    Mutability, StructDeclaration, StructField, VariableDeclaration, Visibility,
 };
 pub use expression::{
     AssignmentOperator, BinaryOperator, Expression, ExpressionKind, Literal, UnaryOperator,

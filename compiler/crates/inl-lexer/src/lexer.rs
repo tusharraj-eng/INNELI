@@ -589,12 +589,12 @@ impl<'a> Lexer<'a> {
         let mut kind = normal;
 
         for (character, token) in alternatives {
-            if let Some(ch) = character {
-                if self.peek() == Some(ch) {
-                    self.advance();
-                    kind = token;
-                    break;
-                }
+            if let Some(ch) = character
+                && self.peek() == Some(ch)
+            {
+                self.advance();
+                kind = token;
+                break;
             }
         }
 
@@ -703,10 +703,9 @@ fn validate_digit_sequence(
 
     for (index, (byte_offset, ch)) in chars.iter().enumerate() {
         if *ch == '_' {
-            let previous_is_digit = index > 0 && chars[index - 1].1.to_digit(radix).is_some();
+            let previous_is_digit = index > 0 && chars[index - 1].1.is_digit(radix);
 
-            let next_is_digit =
-                index + 1 < chars.len() && chars[index + 1].1.to_digit(radix).is_some();
+            let next_is_digit = index + 1 < chars.len() && chars[index + 1].1.is_digit(radix);
 
             if !previous_is_digit || !next_is_digit {
                 issues.push((

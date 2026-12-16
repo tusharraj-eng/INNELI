@@ -64,10 +64,73 @@ pub struct EnumDeclaration {
     pub span: Span,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Visibility {
+    Public,
+    Private,
+    Internal,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClassProperty {
+    pub name: String,
+    pub property_type: TypeExpression,
+    pub initializer: Option<Expression>,
+    pub visibility: Visibility,
+    pub is_static: bool,
+    pub is_final: bool,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClassMethod {
+    pub function: FunctionDeclaration,
+    pub visibility: Visibility,
+    pub is_static: bool,
+    pub is_abstract: bool,
+    pub is_override: bool,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ClassMember {
+    Property(Box<ClassProperty>),
+    Method(Box<ClassMethod>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClassDeclaration {
+    pub name: String,
+    pub superclass: Option<String>,
+    pub interfaces: Vec<String>,
+    pub members: Vec<ClassMember>,
+    pub is_abstract: bool,
+    pub is_final: bool,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct InterfaceMethod {
+    pub name: String,
+    pub parameters: Vec<FunctionParameter>,
+    pub return_type: Option<TypeExpression>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct InterfaceDeclaration {
+    pub name: String,
+    pub parents: Vec<String>,
+    pub methods: Vec<InterfaceMethod>,
+    pub span: Span,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Declaration {
-    Variable(VariableDeclaration),
-    Function(FunctionDeclaration),
-    Struct(StructDeclaration),
-    Enum(EnumDeclaration),
+    Variable(Box<VariableDeclaration>),
+    Function(Box<FunctionDeclaration>),
+    Struct(Box<StructDeclaration>),
+    Enum(Box<EnumDeclaration>),
+    Class(Box<ClassDeclaration>),
+    Interface(Box<InterfaceDeclaration>),
 }

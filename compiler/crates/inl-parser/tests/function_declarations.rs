@@ -8,7 +8,7 @@ fn parse_source(source: &str) -> Result<inl_parser::Program, Vec<inl_parser::Par
 fn first_function(source: &str) -> inl_parser::declaration::FunctionDeclaration {
     let program = parse_source(source).expect("source should parse successfully");
     match &program.items[0] {
-        TopLevelItem::Declaration(Declaration::Function(function)) => function.clone(),
+        TopLevelItem::Declaration(Declaration::Function(function)) => function.as_ref().clone(),
         other => panic!("expected function declaration, got {other:?}"),
     }
 }
@@ -51,7 +51,7 @@ fn parses_local_variable_and_return_statements() {
 #[test]
 fn parses_if_else_inside_function() {
     let function = first_function(
-        "func classify(value: Int) -> Int {\n    if value > 0 {\n        return 1\n    } else {\n        return 0\n    }\n}",
+        "func classify(value: Int) -> Int {\n        if value > 0 {\n            return 1\n        } else {\n            return 0\n        }\n    }",
     );
     let StatementKind::Block { statements } = function.body.kind else {
         panic!("expected function body block");

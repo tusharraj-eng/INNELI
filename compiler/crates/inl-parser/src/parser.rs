@@ -3,8 +3,9 @@ use inl_lexer::{Lexer, Span, Token, TokenKind};
 use crate::ast::{Program, TopLevelItem};
 
 use crate::declaration::{
-    Declaration, EnumDeclaration, EnumVariant, FunctionDeclaration, FunctionParameter, Mutability,
-    StructDeclaration, StructField, VariableDeclaration,
+    ClassDeclaration, ClassMember, ClassMethod, ClassProperty, Declaration, EnumDeclaration,
+    EnumVariant, FunctionDeclaration, FunctionParameter, InterfaceDeclaration, InterfaceMethod,
+    Mutability, StructDeclaration, StructField, VariableDeclaration, Visibility,
 };
 use crate::statement::{Statement, StatementKind};
 
@@ -161,18 +162,29 @@ impl Parser {
         while !self.is_at_end() {
             let previous_position = self.current;
 
-            let parsed_item = if self.check(TokenKind::Func) || self.check(TokenKind::Pub) {
-                self.parse_function_declaration()
-                    .map(|function| TopLevelItem::Declaration(Declaration::Function(function)))
+            let parsed_item = if self.check(TokenKind::Class)
+                || self.check(TokenKind::Abstract)
+                || self.check(TokenKind::Final)
+            {
+                self.parse_class_declaration()
+                    .map(|item| TopLevelItem::Declaration(Declaration::Class(Box::new(item))))
+            } else if self.check(TokenKind::Interface) {
+                self.parse_interface_declaration()
+                    .map(|item| TopLevelItem::Declaration(Declaration::Interface(Box::new(item))))
+            } else if self.check(TokenKind::Func) || self.check(TokenKind::Pub) {
+                self.parse_function_declaration().map(|function| {
+                    TopLevelItem::Declaration(Declaration::Function(Box::new(function)))
+                })
             } else if self.check(TokenKind::Struct) {
                 self.parse_struct_declaration()
-                    .map(|item| TopLevelItem::Declaration(Declaration::Struct(item)))
+                    .map(|item| TopLevelItem::Declaration(Declaration::Struct(Box::new(item))))
             } else if self.check(TokenKind::Enum) {
                 self.parse_enum_declaration()
-                    .map(|item| TopLevelItem::Declaration(Declaration::Enum(item)))
+                    .map(|item| TopLevelItem::Declaration(Declaration::Enum(Box::new(item))))
             } else {
-                self.parse_variable_declaration()
-                    .map(|variable| TopLevelItem::Declaration(Declaration::Variable(variable)))
+                self.parse_variable_declaration().map(|variable| {
+                    TopLevelItem::Declaration(Declaration::Variable(Box::new(variable)))
+                })
             };
 
             match parsed_item {
@@ -515,6 +527,283 @@ impl Parser {
     }
 
     // ========================================================
+    // CLASS AND INTERFACE DECLARATIONS
+    // ========================================================
+
+    fn parse_name_list(&mut self, context: &str) -> Result<Vec<String>, ParseError> {
+        let mut names = Vec::new();
+        loop {
+            let name = self.expect(TokenKind::Identifier, context)?;
+            if names.iter().any(|existing| existing == &name.lexeme) {
+                return self.report_error("Duplicate type name in inheritance list");
+            }
+            names.push(name.lexeme);
+            if !self.match_token(TokenKind::Comma) {
+                break;
+            }
+            self.skip_newlines();
+        }
+        Ok(names)
+    }
+
+    fn parse_parameter_list(&mut self) -> Result<Vec<FunctionParameter>, ParseError> {
+        self.expect(TokenKind::LeftParen, "Expected '(' before parameters")?;
+        self.skip_newlines();
+        let mut parameters = Vec::new();
+        let mut names = std::collections::HashSet::new();
+        if !self.check(TokenKind::RightParen) {
+            loop {
+                let name = self.expect(TokenKind::Identifier, "Expected a parameter name")?;
+                if !names.insert(name.lexeme.clone()) {
+                    return self.report_error("Duplicate function parameter name");
+                }
+                self.expect(TokenKind::Colon, "Expected ':' after parameter name")?;
+                self.skip_newlines();
+                let ty = self.parse_type_expression()?;
+                let span = Self::combine_spans(name.span, ty.span);
+                parameters.push(FunctionParameter {
+                    name: name.lexeme,
+                    parameter_type: ty,
+                    span,
+                });
+                self.skip_newlines();
+                if !self.match_token(TokenKind::Comma) {
+                    break;
+                }
+                self.skip_newlines();
+                if self.check(TokenKind::RightParen) {
+                    break;
+                }
+            }
+        }
+        self.expect(TokenKind::RightParen, "Expected ')' after parameters")?;
+        Ok(parameters)
+    }
+
+    fn parse_optional_return_type(&mut self) -> Result<Option<TypeExpression>, ParseError> {
+        self.skip_newlines();
+        if self.match_token(TokenKind::Arrow) {
+            self.skip_newlines();
+            Ok(Some(self.parse_type_expression()?))
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn parse_class_declaration(&mut self) -> Result<ClassDeclaration, ParseError> {
+        let declaration_start = self.current_token().span;
+        let mut class_abstract = self.match_token(TokenKind::Abstract);
+        let class_final = self.match_token(TokenKind::Final);
+        self.expect(TokenKind::Class, "Expected 'class' after class modifier")?;
+        let name = self.expect(TokenKind::Identifier, "Expected a class name")?;
+        self.skip_newlines();
+        let superclass = if self.match_token(TokenKind::Extends) {
+            self.skip_newlines();
+            Some(
+                self.expect(TokenKind::Identifier, "Expected a superclass name")?
+                    .lexeme,
+            )
+        } else {
+            None
+        };
+        self.skip_newlines();
+        let interfaces = if self.match_token(TokenKind::Implements) {
+            self.skip_newlines();
+            self.parse_name_list("Expected an interface name after 'implements'")?
+        } else {
+            Vec::new()
+        };
+        self.skip_newlines();
+        self.expect(TokenKind::LeftBrace, "Expected '{' after class header")?;
+        self.skip_separators();
+        let mut members = Vec::new();
+        let mut member_names = std::collections::HashSet::new();
+        while !self.check(TokenKind::RightBrace) && !self.is_at_end() {
+            let member_start = self.current_token().span;
+            let mut visibility = Visibility::Internal;
+            let mut is_static = false;
+            let mut is_final = false;
+            let mut is_abstract = false;
+            let mut is_override = false;
+            loop {
+                if self.match_token(TokenKind::Pub) {
+                    visibility = Visibility::Public;
+                } else if self.match_token(TokenKind::Private) {
+                    visibility = Visibility::Private;
+                } else if self.match_token(TokenKind::Static) {
+                    is_static = true;
+                } else if self.match_token(TokenKind::Final) {
+                    is_final = true;
+                } else if self.match_token(TokenKind::Abstract) {
+                    is_abstract = true;
+                    class_abstract = true;
+                } else if self.match_token(TokenKind::Override) {
+                    is_override = true;
+                } else {
+                    break;
+                }
+            }
+            if self.match_token(TokenKind::Func) {
+                let method_name = self.expect(TokenKind::Identifier, "Expected a method name")?;
+                if !member_names.insert(method_name.lexeme.clone()) {
+                    return self.report_error("Duplicate class member name");
+                }
+                let parameters = self.parse_parameter_list()?;
+                let return_type = self.parse_optional_return_type()?;
+                self.skip_newlines();
+                let body = if is_abstract {
+                    if self.match_token(TokenKind::Semicolon)
+                        || self.check(TokenKind::RightBrace)
+                        || self.check(TokenKind::Func)
+                        || self.check(TokenKind::Pub)
+                        || self.check(TokenKind::Private)
+                        || self.check(TokenKind::Static)
+                        || self.check(TokenKind::Final)
+                        || self.check(TokenKind::Abstract)
+                        || self.check(TokenKind::Override)
+                        || self.check(TokenKind::Identifier)
+                    {
+                        None
+                    } else {
+                        return self.report_error("Abstract methods cannot have a body");
+                    }
+                } else {
+                    Some(self.parse_block_statement()?)
+                };
+                if !is_abstract && body.is_none() {
+                    return self.report_error("Concrete methods require a body");
+                }
+                let end_span = body.as_ref().map(|b| b.span).unwrap_or(method_name.span);
+                let function = FunctionDeclaration {
+                    name: method_name.lexeme,
+                    parameters,
+                    return_type,
+                    body: body.unwrap_or_else(|| Statement {
+                        kind: StatementKind::Block {
+                            statements: Vec::new(),
+                        },
+                        span: method_name.span,
+                    }),
+                    span: Self::combine_spans(member_start, end_span),
+                };
+                members.push(ClassMember::Method(Box::new(ClassMethod {
+                    span: function.span,
+                    function,
+                    visibility,
+                    is_static,
+                    is_abstract,
+                    is_override,
+                })));
+            } else {
+                if is_abstract || is_override {
+                    return self.report_error("'abstract' and 'override' can only modify methods");
+                }
+                let property = self.expect(
+                    TokenKind::Identifier,
+                    "Expected a property or method declaration",
+                )?;
+                if !member_names.insert(property.lexeme.clone()) {
+                    return self.report_error("Duplicate class member name");
+                }
+                self.expect(TokenKind::Colon, "Expected ':' after property name")?;
+                self.skip_newlines();
+                let property_type = self.parse_type_expression()?;
+                self.skip_newlines();
+                let initializer = if self.match_token(TokenKind::Equal) {
+                    self.skip_newlines();
+                    Some(self.parse_expression()?)
+                } else {
+                    None
+                };
+                let end_span = initializer
+                    .as_ref()
+                    .map(|e| e.span)
+                    .unwrap_or(property_type.span);
+                members.push(ClassMember::Property(Box::new(ClassProperty {
+                    name: property.lexeme,
+                    property_type,
+                    initializer,
+                    visibility,
+                    is_static,
+                    is_final,
+                    span: Self::combine_spans(member_start, end_span),
+                })));
+            }
+            self.skip_separators();
+        }
+        let closing = self.expect(TokenKind::RightBrace, "Expected '}' after class body")?;
+        Ok(ClassDeclaration {
+            name: name.lexeme,
+            superclass,
+            interfaces,
+            members,
+            is_abstract: class_abstract,
+            is_final: class_final,
+            span: Self::combine_spans(declaration_start, closing.span),
+        })
+    }
+
+    fn parse_interface_declaration(&mut self) -> Result<InterfaceDeclaration, ParseError> {
+        let start = self.expect(TokenKind::Interface, "Expected 'interface'")?;
+        let name = self.expect(TokenKind::Identifier, "Expected an interface name")?;
+        self.skip_newlines();
+        let parents = if self.match_token(TokenKind::Extends) {
+            self.skip_newlines();
+            self.parse_name_list("Expected a parent interface name")?
+        } else {
+            Vec::new()
+        };
+        self.skip_newlines();
+        self.expect(TokenKind::LeftBrace, "Expected '{' after interface header")?;
+        self.skip_separators();
+        let mut methods = Vec::new();
+        let mut method_names = std::collections::HashSet::new();
+        while !self.check(TokenKind::RightBrace) && !self.is_at_end() {
+            let method_start = self.current_token().span;
+            self.match_token(TokenKind::Pub);
+            self.expect(
+                TokenKind::Func,
+                "Interface bodies may contain function signatures",
+            )?;
+            let method_name =
+                self.expect(TokenKind::Identifier, "Expected an interface method name")?;
+            if !method_names.insert(method_name.lexeme.clone()) {
+                return self.report_error("Duplicate interface method name");
+            }
+            let parameters = self.parse_parameter_list()?;
+            let return_type = self.parse_optional_return_type()?;
+            if self.match_token(TokenKind::Semicolon) {
+            } else if !self.check(TokenKind::Func)
+                && !self.check(TokenKind::Pub)
+                && !self.check(TokenKind::RightBrace)
+            {
+                return self.report_error(
+                    "Interface methods declare signatures and cannot contain bodies",
+                );
+            }
+            let end_span = return_type
+                .as_ref()
+                .map(|t| t.span)
+                .or_else(|| parameters.last().map(|p| p.span))
+                .unwrap_or(method_name.span);
+            methods.push(InterfaceMethod {
+                name: method_name.lexeme,
+                parameters,
+                return_type,
+                span: Self::combine_spans(method_start, end_span),
+            });
+            self.skip_separators();
+        }
+        let closing = self.expect(TokenKind::RightBrace, "Expected '}' after interface body")?;
+        Ok(InterfaceDeclaration {
+            name: name.lexeme,
+            parents,
+            methods,
+            span: Self::combine_spans(start.span, closing.span),
+        })
+    }
+
+    // ========================================================
     // STRUCT AND ENUM DECLARATIONS
     // ========================================================
 
@@ -542,9 +831,10 @@ impl Parser {
                 span,
             });
 
-            if self.match_token(TokenKind::Comma) {
-                self.skip_separators();
-            } else if self.check(TokenKind::Newline) || self.check(TokenKind::Semicolon) {
+            if self.match_token(TokenKind::Comma)
+                || self.check(TokenKind::Newline)
+                || self.check(TokenKind::Semicolon)
+            {
                 self.skip_separators();
             } else if !self.check(TokenKind::RightBrace) {
                 return self.report_error("Expected ',', newline, or '}' after struct field");
@@ -598,9 +888,10 @@ impl Parser {
                 associated_types,
                 span: Self::combine_spans(variant_name.span, end_span),
             });
-            if self.match_token(TokenKind::Comma) {
-                self.skip_separators();
-            } else if self.check(TokenKind::Newline) || self.check(TokenKind::Semicolon) {
+            if self.match_token(TokenKind::Comma)
+                || self.check(TokenKind::Newline)
+                || self.check(TokenKind::Semicolon)
+            {
                 self.skip_separators();
             } else if !self.check(TokenKind::RightBrace) {
                 return self.report_error("Expected ',', newline, or '}' after enum variant");
@@ -722,11 +1013,7 @@ impl Parser {
         let mut left = self.parse_unary_expression()?;
         let mut last_non_associative_precedence: Option<u8> = None;
 
-        loop {
-            let Some((precedence, operator)) = Self::binary_operator(self.current_token().kind)
-            else {
-                break;
-            };
+        while let Some((precedence, operator)) = Self::binary_operator(self.current_token().kind) {
             if precedence < min_precedence {
                 break;
             }
@@ -967,9 +1254,9 @@ impl Parser {
                         self.skip_newlines();
                         let value = self.parse_expression()?;
                         fields.push((field.lexeme, value));
-                        if self.match_token(TokenKind::Comma) {
-                            self.skip_separators();
-                        } else if self.check(TokenKind::Newline) || self.check(TokenKind::Semicolon)
+                        if self.match_token(TokenKind::Comma)
+                            || self.check(TokenKind::Newline)
+                            || self.check(TokenKind::Semicolon)
                         {
                             self.skip_separators();
                         } else if !self.check(TokenKind::RightBrace) {

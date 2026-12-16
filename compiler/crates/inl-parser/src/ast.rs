@@ -12,7 +12,7 @@ pub struct Program {
 #[derive(Debug, Clone, PartialEq)]
 pub enum TopLevelItem {
     Declaration(Declaration),
-    Statement(Statement),
+    Statement(Box<Statement>),
 }
 
 impl Program {
