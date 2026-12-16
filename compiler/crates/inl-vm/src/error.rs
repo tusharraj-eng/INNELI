@@ -22,6 +22,7 @@ pub enum VmErrorKind {
     IndexOutOfBounds,
     MissingMember,
     ParseConstant,
+    InputExhausted,
     Runtime,
 }
 

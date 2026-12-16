@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use inl_bytecode::{BytecodeModule, BytecodeOp, BytecodeTerminator, verify_bytecode};
 use inl_ir::{AssignOp, BinaryOp, Constant, IrType, UnaryOp, ValueId};
 
-use crate::{Value, VmError, VmErrorKind};
+use crate::{Value, VmError, VmErrorKind, io::RuntimeIo, stdlib};
 
 #[derive(Debug, Clone)]
 pub struct VmConfig {
@@ -25,7 +25,7 @@ pub struct Vm {
     config: VmConfig,
     globals: HashMap<String, Value>,
     steps: u64,
-    output: Vec<String>,
+    io: RuntimeIo,
 }
 
 impl Vm {
@@ -57,13 +57,13 @@ impl Vm {
             config,
             globals,
             steps: 0,
-            output: Vec::new(),
+            io: RuntimeIo::new(),
         })
     }
 
     pub fn run(&mut self, function_name: &str, arguments: Vec<Value>) -> Result<Value, VmError> {
         self.steps = 0;
-        self.output.clear();
+        self.io.clear_output();
         self.call_function(function_name, arguments, 0)
     }
 
@@ -71,7 +71,25 @@ impl Vm {
         self.run("main", Vec::new())
     }
     pub fn output(&self) -> &[String] {
-        &self.output
+        self.io.output()
+    }
+    pub fn take_output(&mut self) -> Vec<String> {
+        self.io.take_output()
+    }
+    /// Queue a line for the next call to the `input()` builtin.
+    pub fn provide_input(&mut self, line: impl Into<String>) {
+        self.io.provide_input(line);
+    }
+    /// Queue multiple lines for subsequent calls to `input()`.
+    pub fn extend_input<I, S>(&mut self, lines: I)
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.io.extend_input(lines);
+    }
+    pub fn pending_input(&self) -> usize {
+        self.io.pending_input()
     }
     pub fn steps_executed(&self) -> u64 {
         self.steps
@@ -194,8 +212,7 @@ impl Vm {
                 if let Some(v) = self.globals.get(name) {
                     return Ok(v.clone());
                 }
-                if self.module.functions.iter().any(|f| f.name == *name)
-                    || matches!(name.as_str(), "print" | "len")
+                if self.module.functions.iter().any(|f| f.name == *name) || stdlib::is_builtin(name)
                 {
                     return Ok(Value::Function(name.clone()));
                 }
@@ -220,29 +237,8 @@ impl Vm {
                     .map(|id| get_value(values, *id).cloned())
                     .collect::<Result<Vec<_>, _>>()?;
                 match callable {
-                    Value::Function(name) if name == "print" => {
-                        self.output.push(
-                            args.iter()
-                                .map(Value::display_string)
-                                .collect::<Vec<_>>()
-                                .join(" "),
-                        );
-                        Ok(Value::Null)
-                    }
-                    Value::Function(name) if name == "len" => {
-                        if args.len() != 1 {
-                            return Err(VmError::new(
-                                VmErrorKind::ArityMismatch,
-                                "len expects exactly one argument",
-                            ));
-                        }
-                        let n = match &args[0] {
-                            Value::String(s) => s.chars().count(),
-                            Value::Array(a) => a.len(),
-                            Value::Tuple(t) => t.len(),
-                            _ => return Err(type_error("len expects a string, array, or tuple")),
-                        };
-                        Ok(Value::Integer(n as i64))
+                    Value::Function(name) if stdlib::is_builtin(&name) => {
+                        stdlib::invoke(&name, args, &mut self.io)
                     }
                     Value::Function(name) => self
                         .call_function(&name, args, depth + 1)
