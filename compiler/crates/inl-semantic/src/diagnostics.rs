@@ -28,6 +28,17 @@ impl SemanticDiagnostic {
         }
     }
 
+    pub fn warning(code: &'static str, message: impl Into<String>, span: Span) -> Self {
+        Self {
+            code,
+            severity: DiagnosticSeverity::Warning,
+            message: message.into(),
+            span,
+            related_span: None,
+            note: None,
+        }
+    }
+
     pub fn with_related_span(mut self, span: Span) -> Self {
         self.related_span = Some(span);
         self

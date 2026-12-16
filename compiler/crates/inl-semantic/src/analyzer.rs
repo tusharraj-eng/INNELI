@@ -66,6 +66,15 @@ impl SemanticAnalyzer {
             }
         }
 
+        self.diagnostics
+            .extend(crate::type_checker::TypeChecker::check(program));
+        self.diagnostics
+            .extend(crate::control_flow::analyze_control_flow(program));
+        self.diagnostics
+            .extend(crate::object_model::analyze_object_model(program));
+        self.diagnostics
+            .extend(crate::module_analysis::analyze_modules(program));
+
         SemanticResult {
             symbol_table: self.symbol_table,
             diagnostics: self.diagnostics,
