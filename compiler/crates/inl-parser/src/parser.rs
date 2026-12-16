@@ -772,8 +772,12 @@ impl Parser {
             }
             let parameters = self.parse_parameter_list()?;
             let return_type = self.parse_optional_return_type()?;
-            if self.match_token(TokenKind::Semicolon) {
-            } else if !self.check(TokenKind::Func)
+
+            // Interface methods are signatures only.
+            // A method may be separated by a semicolon or newline.
+            if !self.match_token(TokenKind::Semicolon)
+                && !self.check(TokenKind::Newline)
+                && !self.check(TokenKind::Func)
                 && !self.check(TokenKind::Pub)
                 && !self.check(TokenKind::RightBrace)
             {
@@ -781,6 +785,7 @@ impl Parser {
                     "Interface methods declare signatures and cannot contain bodies",
                 );
             }
+
             let end_span = return_type
                 .as_ref()
                 .map(|t| t.span)
