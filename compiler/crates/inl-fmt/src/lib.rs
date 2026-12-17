@@ -201,6 +201,7 @@ mod tests {
     }
     #[test]
     fn rejects_lexical_errors() {
-        assert!(format_source("func main( {").is_err());
+        // This input is lexically invalid because its string literal is unterminated.
+        assert!(format_source("func main() { let message = \"unterminated; }").is_err());
     }
 }
