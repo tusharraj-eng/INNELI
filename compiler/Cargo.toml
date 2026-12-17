@@ -7,7 +7,8 @@ members = [
     "crates/inl-bytecode",
     "crates/inl-vm",
     "crates/inl-compiler",
-    "crates/inl-ir"
+    "crates/inl-ir",
+    "crates/inl-fmt"
 ]
 
 [workspace.package]

@@ -113,3 +113,13 @@ fn reports_source_diagnostics_with_location() {
     assert!(stderr.contains("missing_name"), "{stderr}");
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn formatter_command_is_documented_in_help() {
+    let help = std::process::Command::new(env!("CARGO_BIN_EXE_inneli"))
+        .arg("help")
+        .output()
+        .expect("run help");
+    let stdout = String::from_utf8_lossy(&help.stdout);
+    assert!(stdout.contains("fmt <file.inl>"));
+}

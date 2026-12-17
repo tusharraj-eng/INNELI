@@ -38,6 +38,9 @@ fn run_cli(args: Vec<String>) -> Result<(), (u8, String)> {
         return Ok(());
     }
 
+    if command == "fmt" {
+        return command_fmt(&args[1..]);
+    }
     if command == "new" {
         return command_new(&args[1..]);
     }
@@ -147,6 +150,86 @@ fn parse_options(args: &[String]) -> Result<Options, String> {
         return Err("--quiet and --verbose cannot be used together".into());
     }
     Ok(options)
+}
+
+fn command_fmt(args: &[String]) -> Result<(), (u8, String)> {
+    let mut check = false;
+    let mut write = false;
+    let mut indent = 4usize;
+    let mut input: Option<&str> = None;
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--check" => check = true,
+            "--write" | "-w" => write = true,
+            "--indent" => {
+                index += 1;
+                indent = args
+                    .get(index)
+                    .ok_or_else(|| (2, "--indent requires a positive integer".to_owned()))?
+                    .parse::<usize>()
+                    .map_err(|_| (2, "--indent requires a positive integer".to_owned()))?;
+                if !(1..=8).contains(&indent) {
+                    return Err((2, "--indent must be between 1 and 8".into()));
+                }
+            }
+            value if value.starts_with('-') => {
+                return Err((2, format!("unknown fmt option '{value}'")));
+            }
+            value => {
+                if input.replace(value).is_some() {
+                    return Err((2, "fmt accepts exactly one input file".into()));
+                }
+            }
+        }
+        index += 1;
+    }
+    if check && write {
+        return Err((2, "--check and --write cannot be used together".into()));
+    }
+    let input = input.ok_or_else(|| {
+        (
+            2,
+            "usage: inneli fmt <file.inl> [--check|--write] [--indent N]".into(),
+        )
+    })?;
+    let path = PathBuf::from(input);
+    ensure_extension(&path, "inl").map_err(|message| (2, message))?;
+    let source = fs::read_to_string(&path)
+        .map_err(|error| (1, format!("cannot read '{}': {error}", path.display())))?;
+    let formatted = inl_fmt::format_with_config(
+        &source,
+        inl_fmt::FormatConfig {
+            indent_width: indent,
+            ..Default::default()
+        },
+    )
+    .map_err(|error| (1, format!("format error: {error}")))?;
+    if check {
+        if source == formatted {
+            println!("{} is formatted", path.display());
+            Ok(())
+        } else {
+            Err((
+                1,
+                format!(
+                    "{} is not formatted; run 'inneli fmt {} --write'",
+                    path.display(),
+                    path.display()
+                ),
+            ))
+        }
+    } else if write {
+        if source != formatted {
+            fs::write(&path, formatted)
+                .map_err(|error| (1, format!("cannot write '{}': {error}", path.display())))?;
+        }
+        println!("Formatted {}", path.display());
+        Ok(())
+    } else {
+        print!("{formatted}");
+        Ok(())
+    }
 }
 
 fn command_new(args: &[String]) -> Result<(), (u8, String)> {
@@ -263,6 +346,7 @@ USAGE:\n\
 \n\
 COMMANDS:\n\
     new <name>             Create a starter project\n\
+    fmt <file.inl>          Format INNELI source code\n\
     check <file.inl>       Check source without executing it\n\
     build <file.inl>       Compile source to .inbc bytecode\n\
     compile <file.inl>     Alias for build\n\

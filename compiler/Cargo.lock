@@ -14,10 +14,18 @@ name = "inl-compiler"
 version = "0.1.0"
 dependencies = [
  "inl-bytecode",
+ "inl-fmt",
  "inl-ir",
  "inl-parser",
  "inl-semantic",
  "inl-vm",
+]
+
+[[package]]
+name = "inl-fmt"
+version = "0.1.0"
+dependencies = [
+ "inl-lexer",
 ]
 
 [[package]]

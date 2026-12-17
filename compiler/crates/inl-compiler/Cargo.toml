@@ -19,3 +19,5 @@ inl-semantic = { path = "../inl-semantic" }
 inl-ir = { path = "../inl-ir" }
 inl-bytecode = { path = "../inl-bytecode" }
 inl-vm = { path = "../inl-vm" }
+
+inl-fmt = { path = "../inl-fmt" }
