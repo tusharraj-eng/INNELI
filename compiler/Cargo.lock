@@ -23,6 +23,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "inl-concurrency"
+version = "0.1.0"
+
+[[package]]
+name = "inl-debug"
+version = "0.1.0"
+dependencies = [
+ "inl-bytecode",
+]
+
+[[package]]
 name = "inl-fmt"
 version = "0.1.0"
 dependencies = [
@@ -47,6 +58,13 @@ version = "0.1.0"
 dependencies = [
  "inl-lexer",
  "inl-parser",
+]
+
+[[package]]
+name = "inl-opt"
+version = "0.1.0"
+dependencies = [
+ "inl-ir",
 ]
 
 [[package]]

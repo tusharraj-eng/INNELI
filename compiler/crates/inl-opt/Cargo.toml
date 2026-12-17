@@ -1,0 +1,8 @@
+[package]
+name = "inl-opt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+[dependencies]
+inl-ir = { path = "../inl-ir" }
