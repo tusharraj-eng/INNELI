@@ -772,12 +772,8 @@ impl Parser {
             }
             let parameters = self.parse_parameter_list()?;
             let return_type = self.parse_optional_return_type()?;
-
-            // Interface methods are signatures only.
-            // A method may be separated by a semicolon or newline.
-            if !self.match_token(TokenKind::Semicolon)
-                && !self.check(TokenKind::Newline)
-                && !self.check(TokenKind::Func)
+            if self.match_token(TokenKind::Semicolon) {
+            } else if !self.check(TokenKind::Func)
                 && !self.check(TokenKind::Pub)
                 && !self.check(TokenKind::RightBrace)
             {
@@ -785,7 +781,6 @@ impl Parser {
                     "Interface methods declare signatures and cannot contain bodies",
                 );
             }
-
             let end_span = return_type
                 .as_ref()
                 .map(|t| t.span)
@@ -1291,6 +1286,38 @@ impl Parser {
         Ok(expression)
     }
 
+    // Decode the source spelling of a quoted string into its runtime value.
+    // The lexer intentionally preserves the original lexeme for diagnostics.
+    fn decode_quoted_literal(lexeme: &str) -> String {
+        let body = lexeme
+            .strip_prefix('"')
+            .and_then(|value| value.strip_suffix('"'))
+            .unwrap_or(lexeme);
+        let mut output = String::with_capacity(body.len());
+        let mut chars = body.chars();
+        while let Some(ch) = chars.next() {
+            if ch != '\\' {
+                output.push(ch);
+                continue;
+            }
+            match chars.next() {
+                Some('n') => output.push('\n'),
+                Some('r') => output.push('\r'),
+                Some('t') => output.push('\t'),
+                Some('0') => output.push('\0'),
+                Some('\\') => output.push('\\'),
+                Some('"') => output.push('"'),
+                Some('\'') => output.push('\''),
+                Some(other) => {
+                    output.push('\\');
+                    output.push(other);
+                }
+                None => output.push('\\'),
+            }
+        }
+        output
+    }
+
     // ========================================================
     // PRIMARY EXPRESSION
     // ========================================================
@@ -1321,7 +1348,9 @@ impl Parser {
                 self.advance();
 
                 Ok(Expression {
-                    kind: ExpressionKind::Literal(Literal::String(token.lexeme)),
+                    kind: ExpressionKind::Literal(Literal::String(Self::decode_quoted_literal(
+                        &token.lexeme,
+                    ))),
                     span: token.span,
                 })
             }
