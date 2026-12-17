@@ -80,11 +80,7 @@ pub fn run_stdio() -> io::Result<()> {
             }
             "initialized" | "$/setTrace" => {}
             "textDocument/didOpen" | "textDocument/didChange" => {
-                let doc = if method.ends_with("didOpen") {
-                    &params["textDocument"]
-                } else {
-                    &params["textDocument"]
-                };
+                let doc = &params["textDocument"];
                 let uri = doc["uri"].as_str().unwrap_or("").to_owned();
                 let text = if method.ends_with("didOpen") {
                     doc["text"].as_str().unwrap_or("").to_owned()
