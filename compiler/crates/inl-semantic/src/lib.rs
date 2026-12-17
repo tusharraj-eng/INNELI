@@ -2,7 +2,9 @@ pub mod analyzer;
 pub mod control_flow;
 pub mod diagnostics;
 pub mod module_analysis;
+pub mod module_graph;
 pub mod object_model;
+pub mod ownership;
 pub mod scope;
 pub mod symbol;
 pub mod symbol_table;
@@ -11,6 +13,8 @@ pub mod type_system;
 
 pub use analyzer::{SemanticAnalyzer, SemanticResult};
 pub use diagnostics::{DiagnosticSeverity, SemanticDiagnostic};
+pub use module_graph::{ModuleGraph, ModuleGraphError, ModuleId, ModuleNode};
+pub use ownership::{BorrowKind, OwnershipError, OwnershipState, OwnershipTracker};
 pub use scope::{Scope, ScopeId};
 pub use symbol::{Symbol, SymbolKind};
 pub use symbol_table::{SymbolTable, SymbolTableError};

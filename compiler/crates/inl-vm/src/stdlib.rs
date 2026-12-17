@@ -21,6 +21,14 @@ const BUILTINS: &[&str] = &[
     "trim",
     "split",
     "join",
+    "sqrt",
+    "floor",
+    "ceil",
+    "round",
+    "pow",
+    "sum",
+    "reverse",
+    "sort",
 ];
 
 pub(crate) fn is_builtin(name: &str) -> bool {
@@ -236,6 +244,155 @@ pub(crate) fn invoke(name: &str, args: Vec<Value>, io: &mut RuntimeIo) -> Result
                     .collect::<Vec<_>>()
                     .join(delimiter),
             ))
+        }
+        "sqrt" | "floor" | "ceil" | "round" => {
+            arity(name, &args, 1)?;
+            let number = match &args[0] {
+                Value::Integer(value) => *value as f64,
+                Value::Float(value) => *value,
+                other => {
+                    return Err(type_error(format!(
+                        "{name} expects a number, found {}",
+                        other.type_name()
+                    )));
+                }
+            };
+            if name == "sqrt" && number < 0.0 {
+                return Err(type_error("sqrt expects a non-negative number"));
+            }
+            let result = match name {
+                "sqrt" => number.sqrt(),
+                "floor" => number.floor(),
+                "ceil" => number.ceil(),
+                _ => number.round(),
+            };
+            if matches!(&args[0], Value::Integer(_)) && name != "sqrt" {
+                Ok(Value::Integer(result as i64))
+            } else {
+                Ok(Value::Float(result))
+            }
+        }
+        "pow" => {
+            arity(name, &args, 2)?;
+            match (&args[0], &args[1]) {
+                (Value::Integer(base), Value::Integer(exp))
+                    if *exp >= 0 && *exp <= u32::MAX as i64 =>
+                {
+                    base.checked_pow(*exp as u32)
+                        .map(Value::Integer)
+                        .ok_or_else(|| type_error("pow integer overflow"))
+                }
+                (Value::Integer(base), Value::Integer(exp)) => {
+                    Ok(Value::Float((*base as f64).powf(*exp as f64)))
+                }
+                (Value::Float(base), Value::Float(exp)) => Ok(Value::Float(base.powf(*exp))),
+                (Value::Integer(base), Value::Float(exp)) => {
+                    Ok(Value::Float((*base as f64).powf(*exp)))
+                }
+                (Value::Float(base), Value::Integer(exp)) => {
+                    Ok(Value::Float(base.powf(*exp as f64)))
+                }
+                _ => Err(type_error("pow expects two numeric arguments")),
+            }
+        }
+        "sum" => {
+            arity(name, &args, 1)?;
+            let items = match &args[0] {
+                Value::Array(items) | Value::Tuple(items) => items,
+                other => {
+                    return Err(type_error(format!(
+                        "sum expects an array or tuple, found {}",
+                        other.type_name()
+                    )));
+                }
+            };
+            let mut integer_total = 0_i64;
+            let mut float_total = 0.0_f64;
+            let mut has_float = false;
+            for item in items {
+                match item {
+                    Value::Integer(value) => {
+                        integer_total = integer_total
+                            .checked_add(*value)
+                            .ok_or_else(|| type_error("sum integer overflow"))?;
+                        float_total += *value as f64;
+                    }
+                    Value::Float(value) => {
+                        has_float = true;
+                        float_total += value;
+                    }
+                    other => {
+                        return Err(type_error(format!(
+                            "sum does not support {} elements",
+                            other.type_name()
+                        )));
+                    }
+                }
+            }
+            if has_float {
+                Ok(Value::Float(float_total))
+            } else {
+                Ok(Value::Integer(integer_total))
+            }
+        }
+        "reverse" => {
+            arity(name, &args, 1)?;
+            match &args[0] {
+                Value::Array(items) => Ok(Value::Array(items.iter().rev().cloned().collect())),
+                Value::Tuple(items) => Ok(Value::Tuple(items.iter().rev().cloned().collect())),
+                Value::String(text) => Ok(Value::String(text.chars().rev().collect())),
+                other => Err(type_error(format!(
+                    "reverse does not support {}",
+                    other.type_name()
+                ))),
+            }
+        }
+        "sort" => {
+            arity(name, &args, 1)?;
+            match &args[0] {
+                Value::Array(items)
+                    if items.iter().all(|item| matches!(item, Value::Integer(_))) =>
+                {
+                    let mut values = items
+                        .iter()
+                        .map(|item| {
+                            if let Value::Integer(value) = item {
+                                *value
+                            } else {
+                                0
+                            }
+                        })
+                        .collect::<Vec<_>>();
+                    values.sort_unstable();
+                    Ok(Value::Array(
+                        values.into_iter().map(Value::Integer).collect(),
+                    ))
+                }
+                Value::Array(items)
+                    if items.iter().all(|item| matches!(item, Value::String(_))) =>
+                {
+                    let mut values = items
+                        .iter()
+                        .map(|item| {
+                            if let Value::String(value) = item {
+                                value.clone()
+                            } else {
+                                String::new()
+                            }
+                        })
+                        .collect::<Vec<_>>();
+                    values.sort();
+                    Ok(Value::Array(
+                        values.into_iter().map(Value::String).collect(),
+                    ))
+                }
+                Value::Array(items) if items.is_empty() => Ok(Value::Array(Vec::new())),
+                Value::Array(_) => Err(type_error("sort supports arrays of integers or strings")),
+                other => Err(type_error(format!(
+                    "sort expects an array, found {}",
+                    other.type_name()
+                ))),
+            }
         }
         _ => Err(VmError::new(
             VmErrorKind::UndefinedName,

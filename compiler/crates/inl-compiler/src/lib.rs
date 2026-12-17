@@ -30,6 +30,14 @@ const BUILTINS: &[&str] = &[
     "trim",
     "split",
     "join",
+    "sqrt",
+    "floor",
+    "ceil",
+    "round",
+    "pow",
+    "sum",
+    "reverse",
+    "sort",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

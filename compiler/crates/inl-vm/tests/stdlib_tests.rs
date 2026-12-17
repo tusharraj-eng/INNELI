@@ -165,3 +165,45 @@ fn type_and_numeric_builtins_work() {
         Value::Integer(9)
     );
 }
+
+fn load_integer(id: u32, value: i64) -> BytecodeInstruction {
+    BytecodeInstruction {
+        destination: Some(ValueId(id)),
+        ty: IrType::I64,
+        operation: BytecodeOp::LoadConstant(Constant::Integer(value.to_string())),
+    }
+}
+
+#[test]
+fn expanded_math_builtins_are_registered_and_execute() {
+    assert!(builtin_names().contains(&"sqrt"));
+    assert!(builtin_names().contains(&"pow"));
+    let module = make_module(
+        vec![load_name(0, "sqrt"), load_integer(1, 81), call(2, 0, &[1])],
+        Some(ValueId(2)),
+    );
+    let mut vm = Vm::new(module).unwrap();
+    assert_eq!(vm.run_main().unwrap(), Value::Float(9.0));
+}
+
+#[test]
+fn expanded_collection_builtins_are_registered_and_execute() {
+    assert!(builtin_names().contains(&"sum"));
+    assert!(builtin_names().contains(&"reverse"));
+    let module = make_module(
+        vec![
+            load_name(0, "sum"),
+            load_integer(1, 4),
+            load_integer(2, 5),
+            BytecodeInstruction {
+                destination: Some(ValueId(3)),
+                ty: IrType::Unknown,
+                operation: BytecodeOp::BuildArray(vec![ValueId(1), ValueId(2)]),
+            },
+            call(4, 0, &[3]),
+        ],
+        Some(ValueId(4)),
+    );
+    let mut vm = Vm::new(module).unwrap();
+    assert_eq!(vm.run_main().unwrap(), Value::Integer(9));
+}
