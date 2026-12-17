@@ -14,4 +14,4 @@ pub use diagnostics::{DiagnosticSeverity, SemanticDiagnostic};
 pub use scope::{Scope, ScopeId};
 pub use symbol::{Symbol, SymbolKind};
 pub use symbol_table::{SymbolTable, SymbolTableError};
-pub use type_system::SemanticType;
+pub use type_system::{GenericEnvironment, SemanticType};

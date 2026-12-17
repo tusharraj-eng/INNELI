@@ -21,3 +21,5 @@ inl-bytecode = { path = "../inl-bytecode" }
 inl-vm = { path = "../inl-vm" }
 
 inl-fmt = { path = "../inl-fmt" }
+
+inl-lint = { path = "../inl-lint" }

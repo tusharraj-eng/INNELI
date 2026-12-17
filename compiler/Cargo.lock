@@ -16,6 +16,7 @@ dependencies = [
  "inl-bytecode",
  "inl-fmt",
  "inl-ir",
+ "inl-lint",
  "inl-parser",
  "inl-semantic",
  "inl-vm",
@@ -39,6 +40,14 @@ dependencies = [
 [[package]]
 name = "inl-lexer"
 version = "0.1.0"
+
+[[package]]
+name = "inl-lint"
+version = "0.1.0"
+dependencies = [
+ "inl-lexer",
+ "inl-parser",
+]
 
 [[package]]
 name = "inl-parser"

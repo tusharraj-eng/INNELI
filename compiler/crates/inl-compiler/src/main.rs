@@ -41,6 +41,9 @@ fn run_cli(args: Vec<String>) -> Result<(), (u8, String)> {
     if command == "fmt" {
         return command_fmt(&args[1..]);
     }
+    if command == "lint" {
+        return command_lint(&args[1..]);
+    }
     if command == "new" {
         return command_new(&args[1..]);
     }
@@ -150,6 +153,52 @@ fn parse_options(args: &[String]) -> Result<Options, String> {
         return Err("--quiet and --verbose cannot be used together".into());
     }
     Ok(options)
+}
+
+fn command_lint(args: &[String]) -> Result<(), (u8, String)> {
+    let mut strict = false;
+    let mut input: Option<&str> = None;
+    for arg in args {
+        match arg.as_str() {
+            "--strict" => strict = true,
+            value if value.starts_with('-') => {
+                return Err((2, format!("unknown lint option '{value}'")));
+            }
+            value => {
+                if input.replace(value).is_some() {
+                    return Err((2, "lint accepts exactly one input file".into()));
+                }
+            }
+        }
+    }
+    let input = input.ok_or_else(|| (2, "usage: inneli lint <file.inl> [--strict]".into()))?;
+    let path = PathBuf::from(input);
+    ensure_extension(&path, "inl").map_err(|m| (2, m))?;
+    let source = fs::read_to_string(&path)
+        .map_err(|e| (1, format!("cannot read '{}': {e}", path.display())))?;
+    let config = if strict {
+        inl_lint::LintConfig::strict()
+    } else {
+        inl_lint::LintConfig::default()
+    };
+    let diagnostics = inl_lint::lint_with_config(&source, config);
+    for diagnostic in &diagnostics {
+        eprintln!("{}", diagnostic);
+    }
+    let errors = diagnostics
+        .iter()
+        .filter(|d| d.severity == inl_lint::Severity::Error)
+        .count();
+    let warnings = diagnostics
+        .iter()
+        .filter(|d| d.severity == inl_lint::Severity::Warning)
+        .count();
+    println!("INNELI lint: {errors} error(s), {warnings} warning(s)");
+    if errors > 0 {
+        Err((1, "lint failed".into()))
+    } else {
+        Ok(())
+    }
 }
 
 fn command_fmt(args: &[String]) -> Result<(), (u8, String)> {
@@ -346,7 +395,7 @@ USAGE:\n\
 \n\
 COMMANDS:\n\
     new <name>             Create a starter project\n\
-    fmt <file.inl>          Format INNELI source code\n\
+    fmt <file.inl>          Format INNELI source code\n    lint <file.inl>         Run static analysis and lint rules\n\
     check <file.inl>       Check source without executing it\n\
     build <file.inl>       Compile source to .inbc bytecode\n\
     compile <file.inl>     Alias for build\n\

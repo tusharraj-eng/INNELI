@@ -8,7 +8,8 @@ members = [
     "crates/inl-vm",
     "crates/inl-compiler",
     "crates/inl-ir",
-    "crates/inl-fmt"
+    "crates/inl-fmt",
+    "crates/inl-lint"
 ]
 
 [workspace.package]
