@@ -1,0 +1,19 @@
+{
+  "name": "inneli-language-support",
+  "displayName": "INNELI Language Support",
+  "description": "Language support for INNELI: syntax highlighting, snippets and language server integration.",
+  "version": "0.1.0",
+  "publisher": "inneli",
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Programming Languages"],
+  "activationEvents": ["onLanguage:inneli"],
+  "main": "./out/extension.js",
+  "contributes": {
+    "languages": [{"id":"inneli","aliases":["INNELI","inneli"],"extensions":[".inl"],"configuration":"./language-configuration.json"}],
+    "grammars": [{"language":"inneli","scopeName":"source.inneli","path":"./syntaxes/inneli.tmLanguage.json"}],
+    "snippets": [{"language":"inneli","path":"./snippets/inneli.json"}],
+    "configuration": {"title":"INNELI","properties":{"inneli.serverPath":{"type":"string","default":"inneli","description":"Path to the INNELI executable."},"inneli.enableLanguageServer":{"type":"boolean","default":true,"description":"Start the INNELI LSP server."}}}
+  },
+  "scripts": {"compile":"tsc -p ./","vscode:prepublish":"npm run compile"},
+  "devDependencies": {"@types/node":"^20.0.0","@types/vscode":"^1.85.0","vscode-languageclient":"^9.0.1","typescript":"^5.3.0"}
+}

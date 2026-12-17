@@ -23,3 +23,6 @@ inl-vm = { path = "../inl-vm" }
 inl-fmt = { path = "../inl-fmt" }
 
 inl-lint = { path = "../inl-lint" }
+
+inl-lsp = { path = "../inl-lsp" }
+inl-pkg = { path = "../inl-pkg" }

@@ -12,7 +12,9 @@ members = [
     "crates/inl-lint",
     "crates/inl-opt",
     "crates/inl-debug",
-    "crates/inl-concurrency"
+    "crates/inl-concurrency",
+    "crates/inl-lsp",
+    "crates/inl-pkg"
 ]
 
 [workspace.package]

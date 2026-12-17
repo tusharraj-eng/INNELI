@@ -44,6 +44,12 @@ fn run_cli(args: Vec<String>) -> Result<(), (u8, String)> {
     if command == "lint" {
         return command_lint(&args[1..]);
     }
+    if command == "lsp" {
+        return inl_lsp::run_stdio().map_err(|e| (1, format!("LSP server error: {e}")));
+    }
+    if command == "pkg" {
+        return command_pkg(&args[1..]);
+    }
     if command == "new" {
         return command_new(&args[1..]);
     }
@@ -281,6 +287,47 @@ fn command_fmt(args: &[String]) -> Result<(), (u8, String)> {
     }
 }
 
+fn command_pkg(args: &[String]) -> Result<(), (u8, String)> {
+    match args.first().map(String::as_str) {
+        Some("init") => {
+            let name = args.get(1).cloned().unwrap_or_else(|| {
+                std::env::current_dir()
+                    .ok()
+                    .and_then(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_owned))
+                    .unwrap_or_else(|| "inneli-project".into())
+            });
+            inl_pkg::init(".", &name).map_err(|e| (1, format!("package init failed: {e}")))?;
+            println!("Initialized INNELI package '{name}'");
+            Ok(())
+        }
+        Some("add") if args.len() == 3 => {
+            inl_pkg::add(".", &args[1], &args[2]).map_err(|e| (1, e))?;
+            println!("Added dependency {} = {}", args[1], args[2]);
+            Ok(())
+        }
+        Some("list") => {
+            let m = inl_pkg::list(".").map_err(|e| (1, e))?;
+            println!("{} v{}", m.name, m.version);
+            for (n, v) in m.dependencies {
+                println!("  {n} = {v}");
+            }
+            Ok(())
+        }
+        Some("lock") => {
+            let m = inl_pkg::list(".").map_err(|e| (1, e))?;
+            inl_pkg::write_lock(".", &m).map_err(|e| (1, e.to_string()))?;
+            println!(
+                "Wrote inneli.lock (dependencies are metadata-only; no registry fetch performed)"
+            );
+            Ok(())
+        }
+        _ => Err((
+            2,
+            "usage: inneli pkg <init [name]|add <name> <version>|list|lock>".into(),
+        )),
+    }
+}
+
 fn command_new(args: &[String]) -> Result<(), (u8, String)> {
     if args.len() != 1 || args[0].starts_with('-') {
         return Err((2, "usage: inneli new <project-name>".into()));
@@ -396,6 +443,8 @@ USAGE:\n\
 COMMANDS:\n\
     new <name>             Create a starter project\n\
     fmt <file.inl>          Format INNELI source code\n    lint <file.inl>         Run static analysis and lint rules\n\
+    lsp                     Start language server (stdio)\n\
+    pkg <init|add|list|lock> Manage local package metadata\n\
     check <file.inl>       Check source without executing it\n\
     build <file.inl>       Compile source to .inbc bytecode\n\
     compile <file.inl>     Alias for build\n\
