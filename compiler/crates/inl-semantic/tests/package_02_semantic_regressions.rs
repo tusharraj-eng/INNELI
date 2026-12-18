@@ -21,9 +21,7 @@ fn type_checker_is_part_of_the_semantic_analyzer_pipeline() {
 
 #[test]
 fn reports_function_argument_type_mismatch() {
-    let result = analyze(
-        "func greet(name: String) { return }\nlet output = greet(42)"
-    );
+    let result = analyze("func greet(name: String) { return }\nlet output = greet(42)");
 
     assert!(
         result.diagnostics.iter().any(|d| d.code == "INL-E2000"),
