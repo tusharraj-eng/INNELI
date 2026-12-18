@@ -1,6 +1,6 @@
-use crate::{BytecodeFunction, BytecodeModule, BytecodeOp, BytecodeTerminator};
+use crate::{BytecodeBlock, BytecodeFunction, BytecodeModule, BytecodeOp, BytecodeTerminator};
 use inl_ir::{BlockId, ValueId};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BytecodeValidationError {
@@ -24,6 +24,7 @@ impl std::fmt::Display for BytecodeValidationError {
 }
 impl std::error::Error for BytecodeValidationError {}
 
+/// Verify bytecode version, function/CFG structure, value definitions, and SSA dominance.
 pub fn verify_bytecode(module: &BytecodeModule) -> Result<(), Vec<BytecodeValidationError>> {
     let mut errors = Vec::new();
     if module.version != crate::BYTECODE_VERSION {
@@ -61,70 +62,217 @@ fn verify_function(function: &BytecodeFunction, errors: &mut Vec<BytecodeValidat
     if !block_ids.contains(&function.entry) {
         errors.push(err(function, None, "entry block does not exist"));
     }
-    let mut values = HashSet::<ValueId>::new();
+    let block_map: HashMap<BlockId, &BytecodeBlock> =
+        function
+            .blocks
+            .iter()
+            .fold(HashMap::new(), |mut map, block| {
+                map.entry(block.id).or_insert(block);
+                map
+            });
+    let mut predecessors: HashMap<BlockId, HashSet<BlockId>> =
+        block_ids.iter().map(|id| (*id, HashSet::new())).collect();
     for block in &function.blocks {
-        for instruction in &block.instructions {
-            if let Some(destination) = instruction.destination
-                && !values.insert(destination)
-            {
-                errors.push(err(
+        match &block.terminator {
+            BytecodeTerminator::Jump(target) => check_target_and_add(
+                function,
+                block,
+                *target,
+                &block_ids,
+                &mut predecessors,
+                errors,
+            ),
+            BytecodeTerminator::JumpIf {
+                then_block,
+                else_block,
+                ..
+            } => {
+                check_target_and_add(
                     function,
-                    Some(&block.name),
-                    "duplicate value identifier",
-                ));
+                    block,
+                    *then_block,
+                    &block_ids,
+                    &mut predecessors,
+                    errors,
+                );
+                check_target_and_add(
+                    function,
+                    block,
+                    *else_block,
+                    &block_ids,
+                    &mut predecessors,
+                    errors,
+                );
+            }
+            _ => {}
+        }
+    }
+
+    let mut definitions: HashMap<ValueId, (BlockId, usize)> = HashMap::new();
+    for block in &function.blocks {
+        for (index, instruction) in block.instructions.iter().enumerate() {
+            if let Some(destination) = instruction.destination {
+                if let std::collections::hash_map::Entry::Vacant(entry) =
+                    definitions.entry(destination)
+                {
+                    entry.insert((block.id, index));
+                } else {
+                    errors.push(err(
+                        function,
+                        Some(&block.name),
+                        "duplicate value identifier",
+                    ));
+                }
             }
         }
     }
+    let dominators = compute_dominators(function, &block_ids, &block_map, &predecessors);
     for block in &function.blocks {
-        for instruction in &block.instructions {
+        for (index, instruction) in block.instructions.iter().enumerate() {
             for operand in operands(&instruction.operation) {
-                if !values.contains(&operand) {
-                    errors.push(err(
-                        function,
-                        Some(&block.name),
-                        &format!("instruction references undefined value %{}", operand.0),
-                    ));
-                }
+                verify_use(
+                    function,
+                    block,
+                    index,
+                    operand,
+                    &definitions,
+                    &dominators,
+                    errors,
+                );
             }
         }
-        match &block.terminator {
-            BytecodeTerminator::Jump(target) => {
-                check_target(function, block, *target, &block_ids, errors)
-            }
-            BytecodeTerminator::JumpIf {
-                condition,
-                then_block,
-                else_block,
-            } => {
-                if !values.contains(condition) {
-                    errors.push(err(
-                        function,
-                        Some(&block.name),
-                        "conditional jump references undefined condition value",
-                    ));
-                }
-                check_target(function, block, *then_block, &block_ids, errors);
-                check_target(function, block, *else_block, &block_ids, errors);
-            }
+        let term_operands = match &block.terminator {
+            BytecodeTerminator::JumpIf { condition, .. } => vec![*condition],
             BytecodeTerminator::Return(Some(value)) | BytecodeTerminator::Throw(value) => {
-                if !values.contains(value) {
-                    errors.push(err(
-                        function,
-                        Some(&block.name),
-                        "terminator references undefined value",
-                    ));
-                }
+                vec![*value]
             }
-            BytecodeTerminator::Return(None) | BytecodeTerminator::Trap => {}
+            _ => vec![],
+        };
+        for operand in term_operands {
+            verify_use(
+                function,
+                block,
+                block.instructions.len(),
+                operand,
+                &definitions,
+                &dominators,
+                errors,
+            );
         }
     }
 }
 
-fn check_target(
+fn compute_dominators(
     function: &BytecodeFunction,
-    block: &crate::BytecodeBlock,
+    block_ids: &HashSet<BlockId>,
+    block_map: &HashMap<BlockId, &BytecodeBlock>,
+    predecessors: &HashMap<BlockId, HashSet<BlockId>>,
+) -> HashMap<BlockId, HashSet<BlockId>> {
+    let mut reachable = HashSet::new();
+    let mut stack = vec![function.entry];
+    while let Some(id) = stack.pop() {
+        if !block_ids.contains(&id) || !reachable.insert(id) {
+            continue;
+        }
+        if let Some(block) = block_map.get(&id) {
+            match &block.terminator {
+                BytecodeTerminator::Jump(target) => stack.push(*target),
+                BytecodeTerminator::JumpIf {
+                    then_block,
+                    else_block,
+                    ..
+                } => {
+                    stack.push(*then_block);
+                    stack.push(*else_block);
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut dominators = HashMap::new();
+    for id in block_ids {
+        dominators.insert(
+            *id,
+            if *id == function.entry || !reachable.contains(id) {
+                HashSet::from([*id])
+            } else {
+                reachable.clone()
+            },
+        );
+    }
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for id in reachable.iter().copied().filter(|id| *id != function.entry) {
+            let preds: Vec<BlockId> = predecessors
+                .get(&id)
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|p| reachable.contains(p))
+                .collect();
+            let mut next = if let Some(first) = preds.first() {
+                dominators.get(first).cloned().unwrap_or_default()
+            } else {
+                HashSet::new()
+            };
+            for pred in preds.iter().skip(1) {
+                if let Some(doms) = dominators.get(pred) {
+                    next.retain(|item| doms.contains(item));
+                }
+            }
+            next.insert(id);
+            if dominators.get(&id) != Some(&next) {
+                dominators.insert(id, next);
+                changed = true;
+            }
+        }
+    }
+    dominators
+}
+
+fn verify_use(
+    function: &BytecodeFunction,
+    block: &BytecodeBlock,
+    index: usize,
+    value: ValueId,
+    definitions: &HashMap<ValueId, (BlockId, usize)>,
+    dominators: &HashMap<BlockId, HashSet<BlockId>>,
+    errors: &mut Vec<BytecodeValidationError>,
+) {
+    let Some((def_block, def_index)) = definitions.get(&value).copied() else {
+        errors.push(err(
+            function,
+            Some(&block.name),
+            &format!("instruction references undefined value %{}", value.0),
+        ));
+        return;
+    };
+    let valid = if def_block == block.id {
+        def_index < index
+    } else {
+        dominators
+            .get(&block.id)
+            .is_some_and(|set| set.contains(&def_block))
+    };
+    if !valid {
+        errors.push(err(
+            function,
+            Some(&block.name),
+            &format!(
+                "value %{} is used before its definition or outside its defining block's dominance",
+                value.0
+            ),
+        ));
+    }
+}
+
+fn check_target_and_add(
+    function: &BytecodeFunction,
+    block: &BytecodeBlock,
     target: BlockId,
     ids: &HashSet<BlockId>,
+    predecessors: &mut HashMap<BlockId, HashSet<BlockId>>,
     errors: &mut Vec<BytecodeValidationError>,
 ) {
     if !ids.contains(&target) {
@@ -133,6 +281,8 @@ fn check_target(
             Some(&block.name),
             &format!("branch target bb{} does not exist", target.0),
         ));
+    } else {
+        predecessors.entry(target).or_default().insert(block.id);
     }
 }
 fn err(function: &BytecodeFunction, block: Option<&str>, message: &str) -> BytecodeValidationError {
